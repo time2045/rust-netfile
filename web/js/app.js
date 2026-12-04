@@ -1,12 +1,11 @@
 import {
-  initChrome, initDialogs, initScrollRestore, initSidebar, initTheme, setRouteHandler,
+  initChrome, initDialogs, initScrollRestore, initTheme, setRouteHandler,
   showView, startRouter,
 } from "./core.js";
 import { applyParams as applyFiles, initFiles } from "./files.js";
 
 initTheme();
 initDialogs();
-initSidebar();
 initChrome();
 initFiles();
 

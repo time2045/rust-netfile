@@ -43,35 +43,24 @@
 </svg>
 
 <div class="app">
-  <aside class="sidebar" id="sidebar">
-    <div class="brand">
-      <div class="brand-logo">NB</div>
-      <div class="brand-text"><strong>NB 文件管理器</strong><span>局域网文件共享</span></div>
-    </div>
-    <nav class="side-nav">
-      <button class="nav-item active" data-nav="files"><svg class="icon"><use href="#i-files"/></svg><span>文件管理</span></button>
-    </nav>
-    <div class="side-foot">
-      <div class="side-meta">
-        <span id="sideVersion">v1.1.1</span>
-        <span id="sideStatus">服务运行中</span>
-      </div>
-      <a class="side-link" id="sideLogout" href="login"><svg class="icon"><use href="#i-lock"/></svg><span>退出登录</span></a>
-    </div>
-  </aside>
-  <div class="sidebar-mask hidden" id="sidebarMask"></div>
-
-  <main class="main">
-    <header class="topbar">
-      <button class="icon-btn menu-btn" id="menuToggle" title="打开菜单"><svg class="icon"><use href="#i-menu"/></svg></button>
-      <div class="topbar-title" id="pageTitle">文件管理</div>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand topbar-brand" id="brandHome" href="#" title="返回共享根目录">
+        <div class="brand-logo">NB</div>
+        <div class="brand-text">
+          <strong>NB 文件管理器</strong>
+          <span id="appVersion">v1.1.2</span>
+        </div>
+      </a>
       <div class="topbar-actions">
         <button class="net-chip" id="netChip" title="点击打开网络测速"><svg class="icon"><use href="#i-network"/></svg><span class="net-dot" id="netDot"></span><em id="netText">检测中</em></button>
         <button class="icon-btn" id="themeToggle" title="切换亮/暗主题"><svg class="icon"><use id="themeIcon" href="#i-moon"/></svg></button>
         <a class="btn btn-ghost" id="topLogout" href="login">退出</a>
       </div>
-    </header>
+    </div>
+  </header>
 
+  <main class="main">
     <section class="view" id="filesView">
       <div class="crumb-row">
         <nav class="breadcrumb" id="breadcrumbs" aria-label="当前路径"></nav>
