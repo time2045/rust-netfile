@@ -694,7 +694,7 @@ const demo = {
   maxLoginFailures: 5,
   loginBlockMinutes: 10,
   autoStart: true,
-  version: "1.1.0",
+  version: "1.1.1",
   recycle: [
     { name: "旧报告_20261120_101500", orig: "资料/旧报告.docx", deleted_ts: Date.now() / 1000 - 3600, size: 52840, is_dir: false, days_left: 29 },
     { name: "临时目录_20261119_182000", orig: "临时目录", deleted_ts: Date.now() / 1000 - 90000, size: 0, is_dir: true, days_left: 27 },
