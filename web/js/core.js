@@ -283,10 +283,7 @@ export function startRouter() {
 
 export function showView(_name) {
   $("#filesView")?.classList.remove("hidden");
-  const title = $("#pageTitle");
-  if (title) title.textContent = "文件管理";
-  $$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.nav === "files"));
-  document.title = "文件管理 · NB 文件管理器";
+  document.title = "NB 文件管理器";
 }
 
 export function initTheme() {
@@ -309,24 +306,6 @@ function updateThemeIcon(theme) {
   if (btn) btn.title = theme === "dark" ? "切换到亮色主题" : "切换到暗色主题";
 }
 
-export function initSidebar() {
-  const sidebar = $("#sidebar");
-  const mask = $("#sidebarMask");
-  const close = () => {
-    sidebar.classList.remove("open");
-    mask.classList.add("hidden");
-  };
-  $("#menuToggle")?.addEventListener("click", () => {
-    sidebar.classList.add("open");
-    mask.classList.remove("hidden");
-  });
-  mask?.addEventListener("click", close);
-  $$(".nav-item").forEach((item) => item.addEventListener("click", close));
-  window.addEventListener("resize", () => {
-    if (window.innerWidth > 980) close();
-  });
-}
-
 export async function logout() {
   try {
     await api("/api/logout", { method: "POST", body: {} });
@@ -337,20 +316,23 @@ export async function logout() {
 }
 
 export function initChrome() {
-  $("#sideVersion").textContent = "v" + NB.version;
-  $$("#sideLogout, #topLogout").forEach((link) => {
+  const ver = $("#appVersion");
+  if (ver) ver.textContent = "v" + NB.version;
+  $("#brandHome")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    navigate({ view: "files", path: "/" });
+  });
+  const topLogout = $("#topLogout");
+  if (topLogout) {
     if (!NB.has_password || NB.has_password === "false") {
-      link.classList.add("hidden");
-      return;
+      topLogout.classList.add("hidden");
+    } else {
+      topLogout.addEventListener("click", (event) => {
+        event.preventDefault();
+        logout();
+      });
     }
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      logout();
-    });
-  });
-  $$(".nav-item").forEach((item) => {
-    item.addEventListener("click", () => navigate({ view: "files" }));
-  });
+  }
 }
 
 const EXT_CLASS = new Map();
