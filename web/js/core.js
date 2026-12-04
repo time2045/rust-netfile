@@ -351,19 +351,18 @@ export function initChrome() {
   $$(".nav-item").forEach((item) => {
     item.addEventListener("click", () => navigate({ view: "files" }));
   });
-  $("#btnLockRefresh")?.addEventListener("click", () => location.reload());
 }
 
 const EXT_CLASS = new Map();
 {
   const groups = {
     "ft-image": ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico", "heic", "tif", "tiff", "avif"],
-    "ft-video": ["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts"],
+    "ft-video": ["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v"],
     "ft-audio": ["mp3", "wav", "flac", "aac", "ogg", "m4a", "wma"],
     "ft-archive": ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"],
     "ft-pdf": ["pdf"],
     "ft-doc": ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "rtf"],
-    "ft-code": ["html", "htm", "js", "ts", "py", "css", "json", "xml", "yml", "yaml", "sh", "bat", "ps1", "c", "cpp", "h", "java", "go", "sql", "toml", "ini", "log"],
+    "ft-code": ["html", "htm", "js", "ts", "rs", "py", "css", "json", "xml", "yml", "yaml", "sh", "bat", "ps1", "c", "cpp", "h", "java", "go", "sql", "toml", "ini", "log", "php", "vue"],
   };
   for (const [cls, list] of Object.entries(groups)) {
     for (const ext of list) EXT_CLASS.set(ext, cls);

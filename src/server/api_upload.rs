@@ -62,6 +62,7 @@ pub async fn status(
     let current_path = query.current_path.unwrap_or_default();
     let total = parse_u64(query.total_size.as_ref(), "总大小")?;
     let root = state.root();
+    let _ = resolve_for_create(&root, &join_rel(&current_path, &rel))?;
     let lock = state.uploads.lock_for(&id);
     let _guard = lock.lock().await;
     let part = part_path(&root, &id);
@@ -131,6 +132,7 @@ pub async fn chunk(
         return Err(ApiError::too_large("单个上传分片过大"));
     }
     let root = state.root();
+    let _ = resolve_for_create(&root, &join_rel(&current_path, &rel))?;
     let lock = state.uploads.lock_for(&id);
     let _guard = lock.lock().await;
     let part = part_path(&root, &id);
@@ -225,7 +227,7 @@ async fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
             }
         }
     }
-    Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "重命名失败")))
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("重命名失败")))
 }
 
 pub async fn complete(
@@ -319,7 +321,12 @@ pub async fn complete(
     }
     let mut backup: Option<std::path::PathBuf> = None;
     if target.exists() && target.is_file() {
-        backup = recycle::move_to_recycle(&state, &target).ok();
+        let state_b = state.clone();
+        let target_b = target.clone();
+        backup = tokio::task::spawn_blocking(move || recycle::move_to_recycle(&state_b, &target_b))
+            .await
+            .ok()
+            .and_then(|r| r.ok());
     }
     let result = if part_meta.is_some() {
         rename_with_retry(&part, &target).await
@@ -328,7 +335,12 @@ pub async fn complete(
     };
     if let Err(err) = result {
         if let Some(backup) = backup {
-            let _ = tokio::fs::rename(&backup, &target).await;
+            let state_r = state.clone();
+            let target_r = target.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                recycle::rollback_recycle(&state_r, &backup, &target_r);
+            })
+            .await;
         }
         return Err(ApiError::internal(format!("保存文件失败：{err}")));
     }
@@ -340,7 +352,7 @@ pub async fn complete(
         .unwrap_or(display.clone());
     state.log.audit("upload", &display, total, &ip, "成功");
     state.stats.add_upload(total);
-    state.dir_sizes.invalidate();
+    state.dir_sizes.invalidate_ancestors(&root, &target);
     state.log.line(&format!(
         "上传完成：{filename}（{}）到 /{current_path}",
         format_size(total)

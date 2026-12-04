@@ -18,6 +18,7 @@ let currentPage = "overview";
 let settingsDirty = false;
 let nginxText = "";
 let confirmResolver = null;
+let lastUrlsKey = null;
 
 const logsState = { kind: "access", page: 1, totalPages: 1, total: 0, timer: null };
 const recycleState = { entries: [], selected: new Set(), days: 30 };
@@ -194,15 +195,19 @@ function renderSnapshot() {
 }
 
 function renderUrls() {
+  const urls = snapshot.urls || [];
+  const key = urls.join("|");
+  if (key === lastUrlsKey) return;
+  lastUrlsKey = key;
   const list = $("#urlList");
   list.innerHTML = "";
-  if (!snapshot.urls || !snapshot.urls.length) {
+  if (!urls.length) {
     const span = document.createElement("span");
     span.className = "muted";
     span.textContent = "服务未运行";
     list.appendChild(span);
   } else {
-    for (const url of snapshot.urls) {
+    for (const url of urls) {
       const row = document.createElement("div");
       row.className = "url-row";
       const open = document.createElement("button");
@@ -223,7 +228,7 @@ function renderUrls() {
       list.appendChild(row);
     }
   }
-  $("#urlHint").textContent = snapshot.urls && snapshot.urls.length
+  $("#urlHint").textContent = urls.length
     ? "局域网设备使用上述地址访问；Web 页只提供文件操作。"
     : "启动服务后可在此复制访问地址。";
 }
@@ -485,10 +490,19 @@ function renderRecycle() {
   checkTh.className = "col-check";
   const checkAll = document.createElement("input");
   checkAll.type = "checkbox";
+  const syncCheckAll = () => {
+    const total = recycleState.entries.length;
+    const selected = recycleState.selected.size;
+    checkAll.checked = total > 0 && selected === total;
+    checkAll.indeterminate = selected > 0 && selected < total;
+  };
   checkAll.addEventListener("change", () => {
     recycleState.selected.clear();
     if (checkAll.checked) recycleState.entries.forEach((entry) => recycleState.selected.add(entry.name));
-    renderRecycle();
+    body.querySelectorAll("input[type='checkbox']").forEach((cb) => {
+      cb.checked = checkAll.checked;
+    });
+    syncCheckAll();
   });
   checkTh.appendChild(checkAll);
   tableRow.append(checkTh);
@@ -510,6 +524,7 @@ function renderRecycle() {
     check.addEventListener("change", () => {
       if (check.checked) recycleState.selected.add(entry.name);
       else recycleState.selected.delete(entry.name);
+      syncCheckAll();
     });
     tdCheck.appendChild(check);
     const time = new Date(entry.deleted_ts * 1000).toLocaleString("zh-CN", { hour12: false });
@@ -529,6 +544,7 @@ function renderRecycle() {
     }
     body.appendChild(tr);
   }
+  syncCheckAll();
 }
 
 async function recycleAction(kind) {

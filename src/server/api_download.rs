@@ -17,8 +17,12 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::task::{Context, Poll};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RangeError;
 
 #[derive(Deserialize, Default)]
 pub struct DownloadQuery {
@@ -27,7 +31,7 @@ pub struct DownloadQuery {
     task_id: Option<String>,
 }
 
-pub fn parse_range(header_value: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, ()> {
+pub fn parse_range(header_value: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, RangeError> {
     let Some(raw) = header_value else {
         return Ok(None);
     };
@@ -39,34 +43,34 @@ pub fn parse_range(header_value: Option<&str>, size: u64) -> Result<Option<(u64,
         return Ok(None);
     }
     let Some(spec) = raw.strip_prefix("bytes=") else {
-        return Err(());
+        return Err(RangeError);
     };
     let Some((start_text, end_text)) = spec.split_once('-') else {
-        return Err(());
+        return Err(RangeError);
     };
     if size == 0 {
-        return Err(());
+        return Err(RangeError);
     }
     if start_text.trim().is_empty() {
-        let suffix: u64 = end_text.trim().parse().map_err(|_| ())?;
+        let suffix: u64 = end_text.trim().parse().map_err(|_| RangeError)?;
         if suffix == 0 {
-            return Err(());
+            return Err(RangeError);
         }
         let start = size.saturating_sub(suffix);
         return Ok(Some((start, size - 1)));
     }
-    let start: u64 = start_text.trim().parse().map_err(|_| ())?;
+    let start: u64 = start_text.trim().parse().map_err(|_| RangeError)?;
     if start >= size {
-        return Err(());
+        return Err(RangeError);
     }
     let end = if end_text.trim().is_empty() {
         size - 1
     } else {
-        let end: u64 = end_text.trim().parse().map_err(|_| ())?;
+        let end: u64 = end_text.trim().parse().map_err(|_| RangeError)?;
         end.min(size - 1)
     };
     if end < start {
-        return Err(());
+        return Err(RangeError);
     }
     Ok(Some((start, end)))
 }
@@ -131,63 +135,120 @@ impl ZipCleanup {
     }
 }
 
-type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send>>;
-
-fn reader_body(reader: tokio::fs::File, length: u64) -> Body {
-    let stream = ReaderStream::new(reader.take(length));
-    Body::from_stream(stream)
+struct TrackedFileStream {
+    inner: ReaderStream<tokio::io::Take<tokio::fs::File>>,
+    state: SharedState,
+    cleanup: Option<ZipCleanup>,
 }
 
-fn zip_file_body(file: tokio::fs::File, length: u64, cleanup: Option<ZipCleanup>) -> Body {
-    if cleanup.is_none() {
-        return reader_body(file, length);
-    }
-    let stream: ByteStream = Box::pin(futures_util::stream::unfold(
-        Some((file, length, cleanup)),
-        |state| async move {
-            let (mut file, remaining, cleanup) = state?;
-            if remaining == 0 {
-                if let Some(cleanup) = cleanup {
+impl Stream for TrackedFileStream {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let poll = Pin::new(&mut self.inner).poll_next(cx);
+        match &poll {
+            Poll::Ready(Some(Ok(chunk))) => {
+                self.state.stats.add_download(chunk.len() as u64);
+            }
+            Poll::Ready(None) => {
+                if let Some(cleanup) = self.cleanup.take() {
                     cleanup.run();
                 }
-                return None;
             }
-            let mut buffer = vec![0u8; 256 * 1024];
-            match file.read(&mut buffer).await {
-                Ok(0) => {
-                    if let Some(cleanup) = cleanup {
-                        cleanup.run();
-                    }
-                    None
-                }
-                Ok(n) => {
-                    let n = (n as u64).min(remaining) as usize;
-                    let chunk = Bytes::copy_from_slice(&buffer[..n]);
-                    let left = remaining - n as u64;
-                    let mut cleanup = cleanup;
-                    if left == 0 {
-                        if let Some(cleanup) = cleanup.take() {
-                            cleanup.run();
-                        }
-                    }
-                    Some((Ok(chunk), Some((file, left, cleanup))))
-                }
-                Err(err) => Some((Err(err), None)),
-            }
-        },
-    ));
-    Body::from_stream(stream)
+            _ => {}
+        }
+        poll
+    }
 }
 
+impl Drop for TrackedFileStream {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.cleanup.take() {
+            cleanup.run();
+        }
+    }
+}
+
+fn tracked_body(
+    file: tokio::fs::File,
+    length: u64,
+    state: SharedState,
+    cleanup: Option<ZipCleanup>,
+) -> Body {
+    let inner = ReaderStream::with_capacity(file.take(length), 256 * 1024);
+    Body::from_stream(TrackedFileStream {
+        inner,
+        state,
+        cleanup,
+    })
+}
+
+fn check_not_modified(
+    req_headers: &HeaderMap,
+    etag: &str,
+    modified_secs: Option<u64>,
+) -> bool {
+    if let Some(inm) = req_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
+        return inm
+            .split(',')
+            .any(|part| part.trim() == etag || part.trim() == "*");
+    }
+    if let (Some(ims), Some(mtime)) = (
+        req_headers
+            .get(header::IF_MODIFIED_SINCE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| httpdate::parse_http_date(s).ok()),
+        modified_secs,
+    ) {
+        let ims_secs = ims
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if mtime <= ims_secs {
+            return true;
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn stream_response(
+    state: SharedState,
     path: &std::path::Path,
     filename: &str,
     size: u64,
+    modified: Option<std::time::SystemTime>,
     range: Option<(u64, u64)>,
     mime: &str,
     inline: bool,
+    req_headers: Option<&HeaderMap>,
     cleanup: Option<ZipCleanup>,
 ) -> ApiResult<Response> {
+    let modified_secs = modified.and_then(|m| {
+        m.duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .ok()
+    });
+    let etag = modified_secs.map(|stamp| format!("\"{size:x}-{stamp:x}\""));
+    if range.is_none() {
+        if let (Some(req_h), Some(tag)) = (req_headers, etag.as_deref()) {
+            if check_not_modified(req_h, tag, modified_secs) {
+                let mut builder = Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header(header::ETAG, tag);
+                if let Some(m) = modified {
+                    builder = builder.header(header::LAST_MODIFIED, httpdate::fmt_http_date(m));
+                }
+                return builder
+                    .body(Body::empty())
+                    .map_err(|e| ApiError::internal(format!("构造响应失败：{e}")));
+            }
+        }
+    }
+
     let mut file = tokio::fs::File::open(path)
         .await
         .map_err(|e| ApiError::not_found(format!("无法打开文件：{e}")))?;
@@ -199,11 +260,12 @@ async fn stream_response(
         return Err(ApiError::internal(format!("读取文件失败：{err}")));
     }
     let body = if size == 0 {
+        if let Some(cleanup) = cleanup {
+            cleanup.run();
+        }
         Body::empty()
-    } else if cleanup.is_some() {
-        zip_file_body(file, length, cleanup)
     } else {
-        reader_body(file, length)
+        tracked_body(file, length, state, cleanup)
     };
     let mut builder = Response::builder()
         .status(if partial {
@@ -221,17 +283,14 @@ async fn stream_response(
     if partial {
         builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
     }
-    if let Ok(meta) = std::fs::metadata(path) {
-        if let Ok(modified) = meta.modified() {
-            builder = builder.header(header::LAST_MODIFIED, httpdate::fmt_http_date(modified));
-        }
-        if let Ok(modified) = meta.modified() {
-            let stamp = modified
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            builder = builder.header(header::ETAG, format!("\"{:x}-{:x}\"", size, stamp));
-        }
+    if let Some(m) = modified {
+        builder = builder.header(header::LAST_MODIFIED, httpdate::fmt_http_date(m));
+    }
+    if let Some(tag) = etag {
+        builder = builder.header(header::ETAG, tag);
+    }
+    if inline {
+        builder = builder.header(header::CACHE_CONTROL, "private, max-age=60");
     }
     builder
         .body(body)
@@ -267,11 +326,14 @@ pub async fn download(
         );
         return Err(ApiError::bad("目标为文件夹，请使用“打包下载”功能"));
     }
-    let meta = std::fs::metadata(&path).map_err(|_| ApiError::not_found("文件不存在"))?;
+    let meta = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| ApiError::not_found("文件不存在"))?;
     if !meta.is_file() {
         return Err(ApiError::not_found("文件不存在"));
     }
     let size = meta.len();
+    let modified = meta.modified().ok();
     let range_header = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -280,20 +342,32 @@ pub async fn download(
         Ok(range) => range,
         Err(_) => return Ok(range_not_satisfiable(size)),
     };
-    let length = range.map(|(s, e)| e - s + 1).unwrap_or(size);
     let ip = client_ip(&headers, &addr);
     let filename = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "download".into());
-    state
-        .log
-        .audit("download", &filename, size, &ip, "开始下载");
-    state.stats.add_download(length);
     let inline = matches!(query.inline.as_deref(), Some("1") | Some("true"));
     let mime = mime_for(&path);
     let allow_inline = inline && inline_safe(&mime);
-    stream_response(&path, &filename, size, range, &mime, allow_inline, None).await
+    if !allow_inline {
+        state
+            .log
+            .audit("download", &filename, size, &ip, "开始下载");
+    }
+    stream_response(
+        state,
+        &path,
+        &filename,
+        size,
+        modified,
+        range,
+        &mime,
+        allow_inline,
+        Some(&headers),
+        None,
+    )
+    .await
 }
 
 pub async fn preview(
@@ -398,8 +472,10 @@ async fn spawn_zip_task(
     filename: String,
     specs: Vec<ZipSpec>,
     ip: String,
-) -> String {
-    let task = state.tasks.create("zip", label);
+) -> ApiResult<String> {
+    let Some(task) = state.tasks.try_create_heavy("zip", label) else {
+        return Err(ApiError::too_many("当前后台任务过多，请稍后重试"));
+    };
     let task_id = task.id.clone();
     let task_t = task.clone();
     let state_t = state.clone();
@@ -427,11 +503,15 @@ async fn spawn_zip_task(
             }
             Err(err) => {
                 let _ = std::fs::remove_file(&zip_path);
-                task_t.finish_failed(format!("打包失败：{err}"));
+                if task_t.is_cancelled() {
+                    task_t.finish_cancelled("打包已取消");
+                } else {
+                    task_t.finish_failed(format!("打包失败：{err}"));
+                }
             }
         }
     });
-    task_id
+    Ok(task_id)
 }
 
 pub async fn download_folder(
@@ -446,6 +526,9 @@ pub async fn download_folder(
     let rel = get_str_opt(&data, "path").unwrap_or_default();
     let root = state.root();
     let folder = resolve_existing(&root, &rel)?;
+    if folder == root {
+        return Err(ApiError::bad("不允许打包下载共享根目录"));
+    }
     if !folder.is_dir() {
         return Err(ApiError::not_found("文件夹不存在"));
     }
@@ -470,7 +553,7 @@ pub async fn download_folder(
         specs,
         ip,
     )
-    .await;
+    .await?;
     Ok(Json(json!({ "success": true, "task_id": task_id })))
 }
 
@@ -521,7 +604,7 @@ pub async fn download_many(
         specs,
         ip,
     )
-    .await;
+    .await?;
     Ok(Json(json!({ "success": true, "task_id": task_id })))
 }
 
@@ -545,13 +628,23 @@ pub async fn task_status(
     })))
 }
 
+pub async fn task_cancel(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
+    let state = shared(state);
+    let data = json_value(&body)?;
+    let task_id = get_str(&data, "task_id")?;
+    if let Some(task) = state.tasks.get(&task_id) {
+        task.cancel();
+    }
+    Ok(Json(json!({ "success": true })))
+}
+
 pub async fn task_cleanup(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
     let state = shared(state);
     let data = json_value(&body)?;
     let task_id = get_str(&data, "task_id")?;
     if let Some(task) = state.tasks.remove(&task_id) {
         if let Some((path, _name, _size)) = task.result() {
-            let _ = std::fs::remove_file(path);
+            let _ = tokio::fs::remove_file(path).await;
         }
     }
     Ok(Json(json!({ "success": true })))
@@ -582,8 +675,6 @@ pub async fn download_file(
         Ok(range) => range,
         Err(_) => return Ok(range_not_satisfiable(size)),
     };
-    let length = range.map(|(s, e)| e - s + 1).unwrap_or(size);
-    state.stats.add_download(length);
     let cleanup = if range.is_none() {
         Some(ZipCleanup {
             state: state.clone(),
@@ -593,13 +684,20 @@ pub async fn download_file(
     } else {
         None
     };
+    let modified = tokio::fs::metadata(&path)
+        .await
+        .ok()
+        .and_then(|m| m.modified().ok());
     stream_response(
+        state,
         &path,
         &filename,
         size,
+        modified,
         range,
         "application/zip",
         false,
+        None,
         cleanup,
     )
     .await

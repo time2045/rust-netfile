@@ -1,7 +1,7 @@
 use crate::auth;
 use crate::config;
 use crate::error::{ApiError, ApiResult};
-use crate::server::{login_path, shared};
+use crate::server::shared;
 use crate::state::SharedState;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, State};
@@ -21,7 +21,7 @@ struct LoginBody {
 
 fn with_cookie(mut response: Response, cookie: String) -> Response {
     if let Ok(value) = HeaderValue::from_str(&cookie) {
-        response.headers_mut().insert(header::SET_COOKIE, value);
+        response.headers_mut().append(header::SET_COOKIE, value);
     }
     response
 }
@@ -116,12 +116,4 @@ pub async fn ping(state: State<SharedState>) -> Json<serde_json::Value> {
         "locked": state.is_locked(),
         "version": config::APP_VERSION,
     }))
-}
-
-pub fn redirect_login(prefix: &str) -> Response {
-    let mut response = StatusCode::SEE_OTHER.into_response();
-    if let Ok(value) = HeaderValue::from_str(&login_path(prefix)) {
-        response.headers_mut().insert(header::LOCATION, value);
-    }
-    response
 }

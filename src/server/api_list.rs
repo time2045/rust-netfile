@@ -1,5 +1,7 @@
 use crate::error::{ApiError, ApiResult};
-use crate::paths::{format_size, format_time, is_system_dir, resolve_existing, system_time_secs};
+use crate::paths::{
+    format_size, format_time, is_link_like, is_system_dir, resolve_existing, system_time_secs,
+};
 use crate::state::{AppState, SharedState};
 use axum::extract::{Query, State};
 use axum::Json;
@@ -117,6 +119,9 @@ fn collect_search(root: &Path, base: &Path, _base_rel: &str, query: &str) -> (Ve
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
+        if is_link_like(&meta) {
+            continue;
+        }
         let rel = crate::paths::rel_string(root, entry.path());
         let is_dir = meta.is_dir();
         items.push(make_item(root, entry.path(), is_dir, &meta, rel));
@@ -139,6 +144,9 @@ fn collect_dir(root: &Path, base: &Path, base_rel: &str) -> Vec<ListItem> {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
+        if is_link_like(&meta) {
+            continue;
+        }
         let rel = if base_rel.is_empty() {
             name.clone()
         } else {
@@ -207,17 +215,25 @@ pub async fn list(
             }
         };
         if sort_key == "name" {
-            items.sort_by(|a, b| {
-                if a.is_dir != b.is_dir {
-                    return b.is_dir.cmp(&a.is_dir);
+            let mut keyed: Vec<(bool, String, ListItem)> = items
+                .into_iter()
+                .map(|item| {
+                    let lower = item.name.to_lowercase();
+                    (item.is_dir, lower, item)
+                })
+                .collect();
+            keyed.sort_by(|a, b| {
+                if a.0 != b.0 {
+                    return b.0.cmp(&a.0);
                 }
-                let cmp = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+                let cmp = a.1.cmp(&b.1);
                 if reverse {
                     cmp.reverse()
                 } else {
                     cmp
                 }
             });
+            items = keyed.into_iter().map(|(_, _, item)| item).collect();
         } else {
             items.sort_by(|a, b| {
                 if a.is_dir != b.is_dir {
@@ -239,7 +255,7 @@ pub async fn list(
     .map_err(|e| ApiError::internal(format!("读取目录失败：{e}")))?;
 
     let total = items.len();
-    let total_pages = ((total + page_size - 1) / page_size).max(1);
+    let total_pages = total.div_ceil(page_size).max(1);
     let page = page.min(total_pages);
     let start = (page - 1) * page_size;
     let end = (start + page_size).min(total);

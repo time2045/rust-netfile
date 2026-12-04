@@ -228,6 +228,8 @@ struct Attempt {
     blocked_until: Option<Instant>,
 }
 
+const MAX_LIMITER_ENTRIES: usize = 4096;
+
 pub struct LoginLimiter {
     inner: Mutex<HashMap<String, Attempt>>,
 }
@@ -249,16 +251,33 @@ impl LoginLimiter {
                 }
             }
         }
-        guard.retain(|_, a| {
-            a.blocked_until.map(|t| t > now).unwrap_or(false)
-                || now.duration_since(a.window_start) < Duration::from_secs(3600)
-        });
+        if guard.len() > 256 {
+            guard.retain(|_, a| {
+                a.blocked_until.map(|t| t > now).unwrap_or(false)
+                    || now.duration_since(a.window_start) < Duration::from_secs(3600)
+            });
+        }
         None
     }
 
     pub fn record_failure(&self, ip: &str, max_failures: u32, block_minutes: u32) -> Option<u64> {
         let mut guard = self.lock();
         let now = Instant::now();
+        if !guard.contains_key(ip) && guard.len() >= MAX_LIMITER_ENTRIES {
+            guard.retain(|_, a| {
+                a.blocked_until.map(|t| t > now).unwrap_or(false)
+                    || now.duration_since(a.window_start) < Duration::from_secs(3600)
+            });
+            if guard.len() >= MAX_LIMITER_ENTRIES {
+                if let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, a)| a.window_start)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest_key);
+                }
+            }
+        }
         let attempt = guard.entry(ip.to_string()).or_insert(Attempt {
             failures: 0,
             window_start: now,

@@ -1,0 +1,474 @@
+use nb_file_manager::auth;
+use nb_file_manager::config::{self, AppConfig};
+use nb_file_manager::logging::LogStore;
+use nb_file_manager::recycle;
+use nb_file_manager::state::AppState;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+struct HttpResp {
+    status: u16,
+    headers: HashMap<String, Vec<String>>,
+    body: Vec<u8>,
+}
+
+impl HttpResp {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .and_then(|v| v.first())
+            .map(|s| s.as_str())
+    }
+
+    fn cookies(&self) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        if let Some(list) = self.headers.get("set-cookie") {
+            for item in list {
+                if let Some((pair, _)) = item.split_once(';') {
+                    if let Some((k, v)) = pair.split_once('=') {
+                        map.insert(k.trim().to_string(), v.trim().to_string());
+                    }
+                } else if let Some((k, v)) = item.split_once('=') {
+                    map.insert(k.trim().to_string(), v.trim().to_string());
+                }
+            }
+        }
+        map
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+async fn send_http(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> HttpResp {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect test server");
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).await.unwrap();
+    if !body.is_empty() {
+        stream.write_all(body).await.unwrap();
+    }
+    stream.flush().await.unwrap();
+
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.unwrap();
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("http header separator");
+    let head = String::from_utf8_lossy(&raw[..split]);
+    let body = raw[split + 4..].to_vec();
+    let mut lines = head.lines();
+    let status_line = lines.next().expect("status line");
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("numeric status");
+    let mut hdrs: HashMap<String, Vec<String>> = HashMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            hdrs.entry(k.trim().to_ascii_lowercase())
+                .or_default()
+                .push(v.trim().to_string());
+        }
+    }
+    HttpResp {
+        status,
+        headers: hdrs,
+        body,
+    }
+}
+
+async fn start_test_server(password: Option<&str>) -> (Arc<AppState>, u16, PathBuf) {
+    let base = std::env::temp_dir().join(format!("nb-http-test-{}", config::random_hex(8)));
+    let data_dir = base.join("data");
+    let root_dir = base.join("files");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&root_dir).unwrap();
+    let canonical = std::fs::canonicalize(&root_dir).unwrap();
+    let cfg = AppConfig {
+        port: 0,
+        bind_lan: false,
+        root_dir: canonical.to_string_lossy().to_string(),
+        password_hash: password.map(|p| auth::hash_password(p).unwrap()),
+        max_login_failures: 3,
+        login_block_minutes: 1,
+        ..Default::default()
+    };
+    let log = LogStore::new(&data_dir);
+    let state = AppState::new(data_dir, cfg, log, None);
+    let port = state.start_server().await.expect("start server");
+    (state, port, base)
+}
+
+#[tokio::test]
+async fn auth_csrf_rate_limit_and_lock() {
+    let (state, port, base) = start_test_server(Some("secret123")).await;
+
+    // 1. 未登录访问受保护接口返回 401
+    let r = send_http(port, "GET", "/api/list", &[], &[]).await;
+    assert_eq!(r.status, 401);
+
+    // 2. 静态资源不应下发 CSRF Cookie（避免并发覆盖）
+    let st = send_http(port, "GET", "/static/js/core.js", &[], &[]).await;
+    assert_eq!(st.status, 200);
+    assert!(!st.cookies().contains_key("nb_csrf"));
+    let etag = st.header("etag").expect("static etag").to_string();
+    let st304 = send_http(
+        port,
+        "GET",
+        "/static/js/core.js",
+        &[("If-None-Match", &etag)],
+        &[],
+    )
+    .await;
+    assert_eq!(st304.status, 304);
+
+    // 3. /api/ping 下发 CSRF Cookie
+    let ping = send_http(port, "GET", "/api/ping", &[], &[]).await;
+    assert_eq!(ping.status, 200);
+    let csrf = ping
+        .cookies()
+        .get("nb_csrf")
+        .cloned()
+        .expect("csrf cookie from ping");
+
+    // 4. 缺少 CSRF Header 的 POST 返回 403
+    let bad_csrf = send_http(
+        port,
+        "POST",
+        "/api/login",
+        &[("Content-Type", "application/json")],
+        br#"{"password":"secret123"}"#,
+    )
+    .await;
+    assert_eq!(bad_csrf.status, 403);
+
+    // 5. 连续密码错误触发 429 限流
+    let cookie_hdr = format!("nb_csrf={csrf}");
+    for i in 0..3 {
+        let resp = send_http(
+            port,
+            "POST",
+            "/api/login",
+            &[
+                ("Content-Type", "application/json"),
+                ("Cookie", &cookie_hdr),
+                ("X-CSRF-Token", &csrf),
+            ],
+            br#"{"password":"wrong"}"#,
+        )
+        .await;
+        if i < 2 {
+            assert_eq!(resp.status, 401);
+        } else {
+            assert_eq!(resp.status, 429);
+        }
+    }
+    state.limiter.reset("127.0.0.1");
+
+    // 6. 正确密码登录成功并下发 nb_session
+    let ok = send_http(
+        port,
+        "POST",
+        "/api/login",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie_hdr),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"password":"secret123"}"#,
+    )
+    .await;
+    assert_eq!(ok.status, 200);
+    let session = ok
+        .cookies()
+        .get("nb_session")
+        .cloned()
+        .expect("session cookie");
+    let authed_cookie = format!("nb_csrf={csrf}; nb_session={session}");
+
+    // 7. 登录后访问 /api/list 成功
+    let list = send_http(
+        port,
+        "GET",
+        "/api/list",
+        &[("Cookie", &authed_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(list.status, 200);
+    assert_eq!(list.json()["success"], true);
+
+    // 8. 锁定服务返回 423，解锁恢复 200
+    state.set_locked(true);
+    let locked = send_http(
+        port,
+        "GET",
+        "/api/list",
+        &[("Cookie", &authed_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(locked.status, 423);
+    state.set_locked(false);
+    let unlocked = send_http(
+        port,
+        "GET",
+        "/api/list",
+        &[("Cookie", &authed_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(unlocked.status, 200);
+
+    state.stop_server().await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn upload_download_range_304_zip_and_recycle() {
+    let (state, port, base) = start_test_server(None).await;
+
+    let ping = send_http(port, "GET", "/api/ping", &[], &[]).await;
+    let csrf = ping.cookies().get("nb_csrf").cloned().unwrap();
+    let cookie = format!("nb_csrf={csrf}");
+
+    // 1. 新建文件夹
+    let mk = send_http(
+        port,
+        "POST",
+        "/api/mkdir",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"current_path":"","name":"docs"}"#,
+    )
+    .await;
+    assert_eq!(mk.status, 200);
+
+    // 2. 分片上传两片到 docs/hello.txt
+    let upload_id = "u_integration_001";
+    let part1 = b"Hello, ";
+    let part2 = b"Rust NetFile!";
+    let total = part1.len() + part2.len();
+
+    let st0 = send_http(
+        port,
+        "GET",
+        &format!(
+            "/api/upload/status?upload_id={upload_id}&rel_path=hello.txt&current_path=docs&total_size={total}"
+        ),
+        &[("Cookie", &cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(st0.status, 200);
+    assert_eq!(st0.json()["offset"], 0);
+
+    let c1 = send_http(
+        port,
+        "POST",
+        &format!(
+            "/api/upload/chunk?upload_id={upload_id}&rel_path=hello.txt&current_path=docs&total_size={total}&offset=0"
+        ),
+        &[
+            ("Content-Type", "application/octet-stream"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        part1,
+    )
+    .await;
+    assert_eq!(c1.status, 200);
+    assert_eq!(c1.json()["offset"], part1.len());
+
+    let c2 = send_http(
+        port,
+        "POST",
+        &format!(
+            "/api/upload/chunk?upload_id={upload_id}&rel_path=hello.txt&current_path=docs&total_size={total}&offset={}",
+            part1.len()
+        ),
+        &[
+            ("Content-Type", "application/octet-stream"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        part2,
+    )
+    .await;
+    assert_eq!(c2.status, 200);
+    assert_eq!(c2.json()["offset"], total);
+
+    let comp_body = format!(
+        r#"{{"upload_id":"{upload_id}","rel_path":"hello.txt","current_path":"docs","total_size":{total},"mode":"overwrite"}}"#
+    );
+    let comp = send_http(
+        port,
+        "POST",
+        "/api/upload/complete",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        comp_body.as_bytes(),
+    )
+    .await;
+    assert_eq!(comp.status, 200);
+
+    // 3. 全量下载、ETag 304 与 Range 206
+    let dl = send_http(
+        port,
+        "GET",
+        "/api/download?path=docs/hello.txt",
+        &[("Cookie", &cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(dl.status, 200);
+    assert_eq!(dl.body, b"Hello, Rust NetFile!");
+    let etag = dl.header("etag").expect("download etag").to_string();
+
+    let dl304 = send_http(
+        port,
+        "GET",
+        "/api/download?path=docs/hello.txt",
+        &[("Cookie", &cookie), ("If-None-Match", &etag)],
+        &[],
+    )
+    .await;
+    assert_eq!(dl304.status, 304);
+
+    let dl206 = send_http(
+        port,
+        "GET",
+        "/api/download?path=docs/hello.txt",
+        &[("Cookie", &cookie), ("Range", "bytes=7-10")],
+        &[],
+    )
+    .await;
+    assert_eq!(dl206.status, 206);
+    assert_eq!(dl206.body, b"Rust");
+
+    // 4. 禁止打包共享根目录，允许打包子目录并下载 ZIP
+    let bad_zip = send_http(
+        port,
+        "POST",
+        "/api/download_folder",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"path":""}"#,
+    )
+    .await;
+    assert_eq!(bad_zip.status, 400);
+
+    let zip_req = send_http(
+        port,
+        "POST",
+        "/api/download_folder",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"path":"docs"}"#,
+    )
+    .await;
+    assert_eq!(zip_req.status, 200);
+    let task_id = zip_req.json()["task_id"].as_str().unwrap().to_string();
+
+    let mut done = false;
+    for _ in 0..30 {
+        let st = send_http(
+            port,
+            "GET",
+            &format!("/api/task/status?task_id={task_id}"),
+            &[("Cookie", &cookie)],
+            &[],
+        )
+        .await;
+        if st.json()["status"] == "done" {
+            done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(done, "zip task should complete");
+
+    let zip_dl = send_http(
+        port,
+        "GET",
+        &format!("/api/download_file?task_id={task_id}"),
+        &[("Cookie", &cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(zip_dl.status, 200);
+    assert!(zip_dl.body.starts_with(b"PK"));
+
+    // 5. 删除至回收站并还原
+    let del = send_http(
+        port,
+        "POST",
+        "/api/delete",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"path":"docs/hello.txt"}"#,
+    )
+    .await;
+    assert_eq!(del.status, 200);
+    let del_id = del.json()["task_id"].as_str().unwrap().to_string();
+    for _ in 0..20 {
+        let st = send_http(
+            port,
+            "GET",
+            &format!("/api/task/status?task_id={del_id}"),
+            &[("Cookie", &cookie)],
+            &[],
+        )
+        .await;
+        if st.json()["status"] == "done" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let entries = recycle::scan(&state);
+    assert_eq!(entries.len(), 1);
+    let (ok_count, fails) = recycle::restore(&state, &[entries[0].name.clone()]);
+    assert_eq!(ok_count, 1, "{fails:?}");
+    assert!(state.root().join("docs/hello.txt").exists());
+
+    state.stop_server().await;
+    let _ = std::fs::remove_dir_all(&base);
+}

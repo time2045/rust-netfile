@@ -51,8 +51,7 @@ pub fn save_meta(path: &Path, meta: &UploadMeta) -> std::io::Result<()> {
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default()
     ));
-    let text = serde_json::to_string(meta)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    let text = serde_json::to_string(meta).map_err(std::io::Error::other)?;
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)
 }

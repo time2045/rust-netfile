@@ -43,6 +43,18 @@ pub fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "application/javascript; charset=utf-8",
             include_bytes!("../../web/js/files.js").as_slice(),
         ),
+        "js/preview.js" => (
+            "application/javascript; charset=utf-8",
+            include_bytes!("../../web/js/preview.js").as_slice(),
+        ),
+        "js/upload.js" => (
+            "application/javascript; charset=utf-8",
+            include_bytes!("../../web/js/upload.js").as_slice(),
+        ),
+        "js/speed.js" => (
+            "application/javascript; charset=utf-8",
+            include_bytes!("../../web/js/speed.js").as_slice(),
+        ),
         "js/app.js" => (
             "application/javascript; charset=utf-8",
             include_bytes!("../../web/js/app.js").as_slice(),

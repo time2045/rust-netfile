@@ -369,6 +369,31 @@ impl DirSizeCache {
             guard.clear();
         }
     }
+
+    /// 仅失效受影响路径及其在 `root` 内的祖先目录缓存，避免单文件变动清空全局缓存。
+    pub fn invalidate_ancestors(&self, root: &Path, path: &Path) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        if guard.is_empty() {
+            return;
+        }
+        // 移除该路径下的子目录缓存（例如移动/删除了整个文件夹）
+        guard.retain(|k, _| !k.starts_with(path));
+        let mut cur = Some(path);
+        while let Some(dir) = cur {
+            guard.remove(dir);
+            if dir == root {
+                break;
+            }
+            cur = dir.parent();
+            if let Some(p) = cur {
+                if !p.starts_with(root) {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 impl Default for DirSizeCache {

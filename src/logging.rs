@@ -48,6 +48,7 @@ pub struct LogStore {
     download: Mutex<VecDeque<AuditEntry>>,
     seq: AtomicU64,
     file: Mutex<Option<File>>,
+    written_bytes: AtomicU64,
     file_path: PathBuf,
 }
 
@@ -62,7 +63,7 @@ pub fn paginate<T: Clone>(
 ) -> (Vec<T>, usize, usize, usize) {
     let total = items.len();
     let page_size = page_size.clamp(1, 1000);
-    let total_pages = ((total + page_size - 1) / page_size).max(1);
+    let total_pages = total.div_ceil(page_size).max(1);
     let page = page.clamp(1, total_pages);
     let start = (page - 1) * page_size;
     let end = (start + page_size).min(total);
@@ -79,12 +80,18 @@ impl LogStore {
             .append(true)
             .open(&file_path)
             .ok();
+        let initial_bytes = file
+            .as_ref()
+            .and_then(|f| f.metadata().ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
         Self {
             access: Mutex::new(VecDeque::with_capacity(256)),
             upload: Mutex::new(VecDeque::with_capacity(256)),
             download: Mutex::new(VecDeque::with_capacity(256)),
             seq: AtomicU64::new(0),
             file: Mutex::new(file),
+            written_bytes: AtomicU64::new(initial_bytes),
             file_path,
         }
     }
@@ -99,28 +106,23 @@ impl LogStore {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         };
-        let Some(file) = guard.as_mut() else { return };
-        let too_large = file
-            .metadata()
-            .map(|m| m.len() > LOG_MAX_BYTES)
-            .unwrap_or(false);
-        if too_large {
-            drop(guard);
-            self.rotate();
-            let mut guard = match self.file.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            let Some(file) = guard.as_mut() else { return };
-            let _ = file.write_all(text.as_bytes());
-            let _ = file.flush();
+        if guard.is_none() {
             return;
         }
-        let _ = file.write_all(text.as_bytes());
-        let _ = file.flush();
+        if self.written_bytes.load(Ordering::Relaxed) >= LOG_MAX_BYTES {
+            self.rotate_locked(&mut guard);
+        }
+        let Some(file) = guard.as_mut() else { return };
+        if file.write_all(text.as_bytes()).is_ok() {
+            let _ = file.flush();
+            self.written_bytes
+                .fetch_add(text.len() as u64, Ordering::Relaxed);
+        }
     }
 
-    fn rotate(&self) {
+    fn rotate_locked(&self, guard: &mut Option<File>) {
+        // 先关闭当前句柄，避免 Windows 下 rename 已打开文件失败
+        *guard = None;
         let backup = self.file_path.with_extension("log.1");
         let _ = std::fs::remove_file(&backup);
         let _ = std::fs::rename(&self.file_path, &backup);
@@ -129,9 +131,8 @@ impl LogStore {
             .append(true)
             .open(&self.file_path)
             .ok();
-        if let Ok(mut guard) = self.file.lock() {
-            *guard = file;
-        }
+        *guard = file;
+        self.written_bytes.store(0, Ordering::Relaxed);
     }
 
     pub fn access(&self, ip: &str, method: &str, path: &str, status: u16, ms: u64) {
@@ -241,6 +242,7 @@ impl LogStore {
             if let Some(file) = g.as_mut() {
                 let _ = file.set_len(0);
             }
+            self.written_bytes.store(0, Ordering::Relaxed);
         }
     }
 }
