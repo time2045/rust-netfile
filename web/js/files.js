@@ -203,6 +203,7 @@ function renderModeButtons() {
   });
   $("#fileTable").classList.toggle("hidden", state.mode === "grid");
   $("#gridView").classList.toggle("hidden", state.mode !== "grid");
+  $("#listControls")?.classList.toggle("is-grid", state.mode === "grid");
 }
 
 function renderList() {
@@ -216,6 +217,8 @@ function renderList() {
   table.classList.toggle("hidden", isEmpty || state.mode === "grid");
   grid.classList.toggle("hidden", isEmpty || state.mode !== "grid");
   empty.classList.toggle("hidden", !isEmpty);
+  $("#listControls")?.classList.toggle("hidden", isEmpty);
+  $("#listControls")?.classList.toggle("is-grid", !isEmpty && state.mode === "grid");
   $("#emptyTitle").textContent = state.q ? "未找到匹配结果" : "当前目录为空";
   if (isEmpty) {
     renderSelection();
@@ -388,9 +391,14 @@ function renderSelection() {
     if (host) host.classList.toggle("selected", on);
   });
   const checked = visible.filter((node) => node.checked);
-  const all = $("#checkAll");
-  all.checked = visible.length > 0 && checked.length === visible.length;
-  all.indeterminate = checked.length > 0 && checked.length < visible.length;
+  const isAll = visible.length > 0 && checked.length === visible.length;
+  const isSome = checked.length > 0 && checked.length < visible.length;
+  for (const id of ["#checkAll", "#checkAllMobile"]) {
+    const box = $(id);
+    if (!box) continue;
+    box.checked = isAll;
+    box.indeterminate = isSome;
+  }
 }
 
 function sortMark() {
@@ -402,6 +410,10 @@ function sortMark() {
       mark.textContent = "";
     }
   });
+  const sel = $("#mobileSortSelect");
+  if (sel) sel.value = state.sort;
+  const orderBtn = $("#mobileSortOrder");
+  if (orderBtn) orderBtn.textContent = state.order === "asc" ? "↑ 升序" : "↓ 降序";
 }
 
 function renderPager() {
@@ -771,16 +783,25 @@ function bindTableEvents() {
     else if (act === "delete") deletePaths([item.rel_path]);
     else if (act === "download-folder") downloadFolder(item.rel_path);
   });
-  $("#checkAll").addEventListener("change", (event) => {
-    const checked = event.target.checked;
+  const handleCheckAll = (checked) => {
     state.selection.clear();
-    $$("#fileBody .item-check[data-path]").forEach((node) => {
+    const scope = state.mode === "grid" ? "#gridView" : "#fileBody";
+    $$(scope + " .item-check[data-path]").forEach((node) => {
       node.checked = checked;
       if (checked) state.selection.add(node.dataset.path);
-      const row = node.closest("tr");
-      if (row) row.classList.toggle("selected", checked);
+      const host = node.closest("tr, .grid-card");
+      if (host) host.classList.toggle("selected", checked);
     });
     renderSelection();
+  };
+  $("#checkAll").addEventListener("change", (event) => handleCheckAll(event.target.checked));
+  $("#checkAllMobile")?.addEventListener("change", (event) => handleCheckAll(event.target.checked));
+  $("#mobileSortSelect")?.addEventListener("change", (event) => {
+    navigate(urlForListing({ sort: event.target.value, page: 1 }));
+  });
+  $("#mobileSortOrder")?.addEventListener("click", () => {
+    const nextOrder = state.order === "asc" ? "desc" : "asc";
+    navigate(urlForListing({ order: nextOrder, page: 1 }));
   });
 }
 

@@ -68,6 +68,7 @@ body {
 a { color: var(--primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 button, input, select, textarea { font: inherit; color: inherit; }
+button, a { touch-action: manipulation; }
 button { cursor: pointer; }
 ::selection { background: var(--primary); color: var(--on-primary); }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
@@ -89,13 +90,14 @@ button { cursor: pointer; }
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
+  padding-top: env(safe-area-inset-top);
 }
 .topbar-inner {
   max-width: 1440px; width: 100%; margin: 0 auto;
   display: flex; align-items: center; gap: 12px;
-  padding: 10px 22px;
+  padding: 10px max(22px, env(safe-area-inset-right)) 10px max(22px, env(safe-area-inset-left));
 }
-.brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; min-width: 0; }
 .brand:hover { text-decoration: none; }
 .brand-logo {
   width: 34px; height: 34px; border-radius: 9px;
@@ -106,13 +108,29 @@ button { cursor: pointer; }
   flex-shrink: 0;
 }
 .brand-text { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
-.brand-text strong { font-size: 14.5px; letter-spacing: -0.01em; color: var(--text); }
+.brand-text strong { font-size: 14.5px; letter-spacing: -0.01em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-text span { font-size: 11px; color: var(--text-2); }
-.topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+.net-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 11px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-2); color: var(--text-2);
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.net-chip:hover { background: var(--surface-3); border-color: var(--border-strong); color: var(--text); }
+.net-chip em { font-style: normal; font-variant-numeric: tabular-nums; }
+.net-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-2); flex-shrink: 0; }
+.net-dot.ok { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent); }
+.net-dot.mid { background: var(--warning); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent); }
+.net-dot.bad { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 20%, transparent); }
 
 .main {
   flex: 1; width: 100%; max-width: 1440px; margin: 0 auto; min-width: 0;
-  display: flex; flex-direction: column; padding: 16px 22px 26px;
+  display: flex; flex-direction: column;
+  padding: 16px max(22px, env(safe-area-inset-right)) calc(26px + env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
 }
 .view { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 
@@ -207,14 +225,14 @@ tbody tr:hover { background: var(--surface-2); }
 .modal {
   position: fixed; inset: 0; z-index: 1000;
   display: none; align-items: center; justify-content: center;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: var(--overlay);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
 }
 .modal.open { display: flex; animation: fadeIn 0.16s ease; }
 .modal-box {
-  width: 100%; max-width: 520px; max-height: calc(100vh - 32px);
+  width: 100%; max-width: 520px; max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   overflow: auto;
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 14px; box-shadow: var(--shadow-lg);
@@ -233,7 +251,13 @@ tbody tr:hover { background: var(--surface-2); }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--text-2); }
 .field > span { font-weight: 600; }
 
-.toast-box { position: fixed; top: 16px; right: 16px; z-index: 2000; display: flex; flex-direction: column; gap: 8px; max-width: min(380px, calc(100vw - 32px)); }
+.toast-box {
+  position: fixed;
+  top: calc(16px + env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 2000; display: flex; flex-direction: column; gap: 8px;
+  max-width: min(380px, calc(100vw - 32px));
+}
 .toast {
   padding: 11px 14px;
   background: var(--surface); color: var(--text);
@@ -287,12 +311,24 @@ tbody tr:hover { background: var(--surface-2); }
 @keyframes toastIn { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-@media (max-width: 980px) {
-  .topbar-inner { padding: 8px 12px; }
-  .main { padding: 12px 12px 22px; }
+@media (max-width: 1024px) {
+  .topbar-inner { padding: 9px max(16px, env(safe-area-inset-right)) 9px max(16px, env(safe-area-inset-left)); }
+  .main { padding: 14px max(16px, env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
 }
-@media (max-width: 520px) {
+@media (max-width: 760px) {
+  .topbar-inner { padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); gap: 8px; }
+  .main { padding: 12px max(12px, env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .topbar-actions { gap: 6px; }
+  .net-chip { padding: 0 9px; font-size: 11.5px; }
+  .net-chip .icon { display: none; }
+  input[type="text"], input[type="password"], input[type="number"], input[type="search"], select, textarea { font-size: 16px; }
+  .modal { padding: calc(10px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+}
+@media (max-width: 480px) {
   .brand-text span { display: none; }
+  .brand-logo { width: 30px; height: 30px; font-size: 12px; border-radius: 8px; }
+  .brand-text strong { font-size: 13.5px; }
+  .topbar-actions .btn { padding: 0 8px; font-size: 12.5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

@@ -2,7 +2,7 @@
 
 [![Build & Release](https://github.com/time2045/rust-netfile/actions/workflows/build-windows.yml/badge.svg)](https://github.com/time2045/rust-netfile/actions/workflows/build-windows.yml)
 
-当前版本：v1.1.2 · [下载最新版](https://github.com/time2045/rust-netfile/releases/latest)
+当前版本：v1.1.3 · [下载最新版](https://github.com/time2045/rust-netfile/releases/latest)
 
 面向局域网的文件共享与轻量文件服务器：Windows 桌面端（Tauri 管理控制台 + 系统托盘）与 Linux 无界面服务共用同一套 Rust 内核。**桌面端负责服务器配置、日志、回收站与安全控制；Web 页面只提供文件操作**，不暴露任何管理接口。单可执行文件、无须数据库、无须 Nginx 即可运行。
 
@@ -69,7 +69,7 @@ Description=NB File Server
 After=network.target
 
 [Service]
-ExecStart=/opt/nb/NB-File-Server-v1.1.2-linux-x64 --port 8888 --dir /srv/share
+ExecStart=/opt/nb/NB-File-Server-v1.1.3-linux-x64 --port 8888 --dir /srv/share
 Restart=on-failure
 WorkingDirectory=/opt/nb
 
@@ -204,14 +204,14 @@ cargo build --release
 - 推送 `v*` 标签自动创建 Release：
 
 ```bash
-git tag v1.1.2
-git push origin v1.1.2
+git tag v1.1.3
+git push origin v1.1.3
 ```
 
 构建产物：
 
-- `NB-File-Manager-v1.1.2.exe`：Windows 单文件桌面版（已校验不依赖旁加载 `WebView2Loader.dll`）。
-- `NB-File-Server-v1.1.2-linux-x64`：Linux 单文件命令行服务。
+- `NB-File-Manager-v1.1.3.exe`：Windows 单文件桌面版（已校验不依赖旁加载 `WebView2Loader.dll`）。
+- `NB-File-Server-v1.1.3-linux-x64`：Linux 单文件命令行服务。
 
 ## 项目结构
 

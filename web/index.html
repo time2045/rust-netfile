@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>NB 文件管理器</title>
 <link rel="icon" href="favicon.ico" type="image/x-icon">
 <link rel="stylesheet" href="static/css/base.css">
@@ -49,7 +49,7 @@
         <div class="brand-logo">NB</div>
         <div class="brand-text">
           <strong>NB 文件管理器</strong>
-          <span id="appVersion">v1.1.2</span>
+          <span id="appVersion">v1.1.3</span>
         </div>
       </a>
       <div class="topbar-actions">
@@ -112,6 +112,18 @@
         </div>
         <div class="progress-track"><div class="progress-bar" id="globalBar"></div><span class="progress-text" id="globalText">准备上传…</span></div>
         <div class="upload-list" id="uploadList"></div>
+      </div>
+
+      <div class="list-controls hidden" id="listControls">
+        <label class="check-all-inline"><input type="checkbox" id="checkAllMobile"><span>全选本页</span></label>
+        <div class="sort-inline">
+          <select id="mobileSortSelect" class="page-select" aria-label="排序方式">
+            <option value="name">按名称</option>
+            <option value="size">按大小</option>
+            <option value="mtime">按时间</option>
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" id="mobileSortOrder" title="切换升降序">↑ 升序</button>
+        </div>
       </div>
 
       <div class="table-wrap" id="tableWrap">
