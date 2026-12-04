@@ -87,7 +87,10 @@ impl Stats {
         let now = Instant::now();
         if let Ok(mut guard) = self.clients.lock() {
             if guard.len() > 5000 {
-                guard.clear();
+                guard.retain(|_, t| now.duration_since(*t) < Duration::from_secs(30));
+                if guard.len() > 5000 {
+                    guard.clear();
+                }
             }
             guard.insert(ip.to_string(), now);
         }
@@ -128,6 +131,8 @@ pub struct ServerControl {
 }
 
 pub type SharedState = Arc<AppState>;
+type LockCallback = Arc<dyn Fn(bool) + Send + Sync>;
+type UrlsCacheEntry = (Instant, u16, bool, Vec<String>);
 
 pub struct AppState {
     pub data_dir: PathBuf,
@@ -146,7 +151,8 @@ pub struct AppState {
     pub bound_port: AtomicU16,
     pub bound_bind_lan: AtomicBool,
     pub last_server_error: Mutex<Option<String>>,
-    lock_callback: Mutex<Option<Arc<dyn Fn(bool) + Send + Sync>>>,
+    lock_callback: Mutex<Option<LockCallback>>,
+    urls_cache: Mutex<Option<UrlsCacheEntry>>,
     maintenance_started: AtomicBool,
     _instance_lock: Mutex<Option<std::fs::File>>,
 }
@@ -184,6 +190,7 @@ pub fn acquire_instance(data_dir: &Path) -> Result<std::fs::File, String> {
     let path = data_dir.join("instance.lock");
     let file = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(&path)
@@ -225,6 +232,7 @@ impl AppState {
             bound_bind_lan: AtomicBool::new(true),
             last_server_error: Mutex::new(None),
             lock_callback: Mutex::new(None),
+            urls_cache: Mutex::new(None),
             maintenance_started: AtomicBool::new(false),
             _instance_lock: Mutex::new(instance_lock),
         })
@@ -313,13 +321,24 @@ impl AppState {
         if !self.running.load(Ordering::Relaxed) {
             return Vec::new();
         }
-        let cfg = self.cfg();
         let port = self.bound_port.load(Ordering::Relaxed);
         if port == 0 {
             return Vec::new();
         }
+        let bind_lan = self.bound_bind_lan.load(Ordering::Relaxed);
+        let now = Instant::now();
+        if let Ok(guard) = self.urls_cache.lock() {
+            if let Some((stamp, cached_port, cached_lan, urls)) = guard.as_ref() {
+                if *cached_port == port
+                    && *cached_lan == bind_lan
+                    && now.duration_since(*stamp) < Duration::from_secs(5)
+                {
+                    return urls.clone();
+                }
+            }
+        }
         let mut ips: Vec<String> = vec!["127.0.0.1".to_string()];
-        if cfg.bind_lan {
+        if bind_lan {
             if let Ok(list) = local_ip_address::list_afinet_netifas() {
                 for (_name, ip) in list {
                     if let IpAddr::V4(v4) = ip {
@@ -332,9 +351,14 @@ impl AppState {
         }
         ips.sort();
         ips.dedup();
-        ips.into_iter()
+        let urls: Vec<String> = ips
+            .into_iter()
             .map(|ip| format!("http://{ip}:{port}"))
-            .collect()
+            .collect();
+        if let Ok(mut guard) = self.urls_cache.lock() {
+            *guard = Some((now, port, bind_lan, urls.clone()));
+        }
+        urls
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -430,6 +454,7 @@ impl AppState {
         };
         let router = crate::server::build_router(self.clone());
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let state_bg = self.clone();
         let join = tokio::spawn(async move {
             let serve = axum::serve(
                 listener,
@@ -439,7 +464,17 @@ impl AppState {
                 let _ = rx.await;
             });
             if let Err(err) = serve.await {
-                eprintln!("HTTP 服务异常退出：{err}");
+                let message = format!("HTTP 服务异常退出：{err}");
+                eprintln!("{message}");
+                state_bg.set_last_error(Some(message.clone()));
+                state_bg.log.line(&message);
+                state_bg.running.store(false, Ordering::SeqCst);
+                state_bg.bound_port.store(0, Ordering::SeqCst);
+                state_bg.stats.stop();
+                let mut guard = state_bg.server.lock().await;
+                guard.running = false;
+                guard.shutdown = None;
+                guard.join = None;
             }
         });
         guard.running = true;
@@ -516,10 +551,14 @@ impl AppState {
                 cfg.bind_lan = old_bind;
                 let _ = config::save(&self.data_dir, &cfg);
                 self.replace_config(cfg);
-                let message = format!("{err}；已恢复原端口配置");
+                let message = match self.start_server().await {
+                    Ok(_) => format!("{err}；已恢复原端口配置（{old_port}）"),
+                    Err(rollback_err) => {
+                        format!("{err}；尝试恢复原端口 {old_port} 也失败：{rollback_err}")
+                    }
+                };
                 self.set_last_error(Some(message.clone()));
                 self.log.line(&message);
-                let _ = self.start_server().await;
                 Err(message)
             }
         }

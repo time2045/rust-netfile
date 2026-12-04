@@ -39,6 +39,7 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/api/download_many", post(api_download::download_many))
         .route("/api/download_file", get(api_download::download_file))
         .route("/api/task/status", get(api_download::task_status))
+        .route("/api/task/cancel", post(api_download::task_cancel))
         .route("/api/task/cleanup", post(api_download::task_cleanup))
         .route("/api/mkdir", post(api_files::mkdir))
         .route("/api/rename", post(api_files::rename))
@@ -191,12 +192,15 @@ async fn csrf_guard(
     next: Next,
 ) -> Result<Response, ApiError> {
     let headers = req.headers().clone();
+    let path = req.uri().path().to_string();
     let had_csrf = auth::cookie_value(&headers, auth::CSRF_COOKIE).is_some();
     if auth::is_mutating(req.method()) && !auth::csrf_matches(&headers) {
         return Err(ApiError::forbidden("页面已过期，请刷新后重试"));
     }
     let mut response = next.run(req).await;
-    if !had_csrf {
+    // 仅在 HTML 页面或 /api/ping 下发 CSRF Cookie，避免并发加载静态资源时互相覆盖 token
+    let should_issue = !had_csrf && matches!(path.as_str(), "/" | "/login" | "/api/ping");
+    if should_issue {
         let token = crate::config::random_hex(16);
         if let Ok(value) = HeaderValue::from_str(&auth::csrf_cookie(&token)) {
             response.headers_mut().append(header::SET_COOKIE, value);
@@ -301,13 +305,43 @@ async fn config_js(
     response
 }
 
-async fn static_file(AxumPath(file): AxumPath<String>) -> Response {
+async fn static_file(
+    headers: axum::http::HeaderMap,
+    AxumPath(file): AxumPath<String>,
+) -> Response {
     match assets::static_asset(&file) {
         Some((mime, bytes)) => {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(bytes);
+            let mut tag = String::with_capacity(20);
+            tag.push('"');
+            for b in &digest[..8] {
+                use std::fmt::Write;
+                let _ = write!(tag, "{b:02x}");
+            }
+            tag.push('"');
+            if let Some(inm) = headers
+                .get(header::IF_NONE_MATCH)
+                .and_then(|v| v.to_str().ok())
+            {
+                if inm.split(',').any(|part| part.trim() == tag || part.trim() == "*") {
+                    let mut response = StatusCode::NOT_MODIFIED.into_response();
+                    if let Ok(val) = HeaderValue::from_str(&tag) {
+                        response.headers_mut().insert(header::ETAG, val);
+                    }
+                    response
+                        .headers_mut()
+                        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+                    return response;
+                }
+            }
             let mut response = bytes.into_response();
             response
                 .headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+            if let Ok(val) = HeaderValue::from_str(&tag) {
+                response.headers_mut().insert(header::ETAG, val);
+            }
             response
         }
         None => ApiError::not_found("资源不存在").into_response(),
@@ -346,17 +380,6 @@ pub fn get_str_opt(data: &serde_json::Value, key: &str) -> Option<String> {
     data.get(key)
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
-}
-
-pub fn get_u32(data: &serde_json::Value, key: &str, default: u32) -> u32 {
-    data.get(key)
-        .and_then(|v| v.as_u64())
-        .map(|v| v as u32)
-        .unwrap_or(default)
-}
-
-pub fn remote_client_ip(headers: &axum::http::HeaderMap, addr: &SocketAddr) -> String {
-    client_ip(headers, addr)
 }
 
 pub fn shared(state: State<SharedState>) -> Arc<AppState> {

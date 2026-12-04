@@ -155,6 +155,9 @@ pub fn build_zip(
     let mut writer = ZipWriter::new(file);
     let mut buffer = vec![0u8; 256 * 1024];
     for entry in entries {
+        if task.is_cancelled() {
+            return Err("任务已取消".into());
+        }
         let options = SimpleFileOptions::default()
             .compression_method(if entry.is_dir {
                 zip::CompressionMethod::Stored
@@ -177,6 +180,9 @@ pub fn build_zip(
         let mut input = fs::File::open(&entry.abs)
             .map_err(|e| format!("读取文件失败 {}：{e}", entry.abs.display()))?;
         loop {
+            if task.is_cancelled() {
+                return Err("任务已取消".into());
+            }
             let n = input
                 .read(&mut buffer)
                 .map_err(|e| format!("读取文件失败：{e}"))?;

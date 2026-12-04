@@ -219,11 +219,36 @@ async fn main() {
         println!(" 按 Ctrl+C 停止服务");
         println!("{line}\n");
     }
-    if let Err(err) = tokio::signal::ctrl_c().await {
-        eprintln!("等待退出信号失败：{err}");
-    }
+    shutdown_signal().await;
     state.stop_server().await;
     println!("服务已停止。");
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            eprintln!("等待退出信号失败：{err}");
+        }
+    };
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let terminate = async {
+            if let Ok(mut sig) = signal(SignalKind::terminate()) {
+                sig.recv().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = terminate => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        ctrl_c.await;
+    }
 }
 
 #[cfg(test)]

@@ -1,15 +1,18 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+pub const MAX_CONCURRENT_HEAVY: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TaskStatus {
     Running,
     Done,
     Failed,
+    Cancelled,
 }
 
 impl TaskStatus {
@@ -18,6 +21,7 @@ impl TaskStatus {
             TaskStatus::Running => "running",
             TaskStatus::Done => "done",
             TaskStatus::Failed => "failed",
+            TaskStatus::Cancelled => "cancelled",
         }
     }
 }
@@ -35,6 +39,7 @@ pub struct Task {
     message: Mutex<String>,
     done: AtomicU64,
     total: AtomicU64,
+    cancelled: AtomicBool,
     finished_at: Mutex<Option<Instant>>,
     result: Mutex<Option<TaskResult>>,
 }
@@ -57,8 +62,28 @@ impl Task {
             message: Mutex::new(message),
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
+            cancelled: AtomicBool::new(false),
             finished_at: Mutex::new(None),
             result: Mutex::new(None),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub fn finish_cancelled(&self, message: impl Into<String>) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.status.lock() {
+            *guard = TaskStatus::Cancelled;
+        }
+        self.set_message(message);
+        if let Ok(mut guard) = self.finished_at.lock() {
+            *guard = Some(Instant::now());
         }
     }
 
@@ -166,6 +191,24 @@ impl TaskManager {
             guard.insert(id, task.clone());
         }
         task
+    }
+
+    pub fn try_create_heavy(&self, kind: &str, message: impl Into<String>) -> Option<Arc<Task>> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let active = guard
+            .values()
+            .filter(|t| !t.is_finished() && matches!(t.kind.as_str(), "zip" | "copy" | "move"))
+            .count();
+        if active >= MAX_CONCURRENT_HEAVY {
+            return None;
+        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let task = Arc::new(Task::new(id.clone(), kind.to_string(), message.into()));
+        guard.insert(id, task.clone());
+        Some(task)
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Task>> {

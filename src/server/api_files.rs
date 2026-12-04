@@ -32,11 +32,18 @@ pub async fn mkdir(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Val
     validate_name(name).map_err(ApiError::bad)?;
     let root = state.root();
     let target = resolve_for_create(&root, &join_rel(&current, name))?;
-    if target.exists() {
-        return Err(ApiError::bad("目标位置已存在同名项目"));
-    }
-    std::fs::create_dir_all(&target).map_err(|e| ApiError::internal(format!("创建失败：{e}")))?;
-    state.dir_sizes.invalidate();
+    let target2 = target.clone();
+    tokio::task::spawn_blocking(move || -> ApiResult<()> {
+        if target2.exists() {
+            return Err(ApiError::bad("目标位置已存在同名项目"));
+        }
+        std::fs::create_dir_all(&target2)
+            .map_err(|e| ApiError::internal(format!("创建失败：{e}")))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("创建失败：{e}")))??;
+    state.dir_sizes.invalidate_ancestors(&root, &target);
     state.log.line(&format!("创建文件夹：{}", name));
     Ok(Json(json!({ "success": true })))
 }
@@ -66,7 +73,8 @@ pub async fn rename(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Va
         .await
         .map_err(|e| ApiError::internal(format!("重命名失败：{e}")))?
         .map_err(|e| ApiError::bad(format!("重命名失败：{e}")))?;
-    state.dir_sizes.invalidate();
+    state.dir_sizes.invalidate_ancestors(&root, &src);
+    state.dir_sizes.invalidate_ancestors(&root, &dest);
     state
         .log
         .line(&format!("重命名：{} → {}", name_of(&src), new_name));
@@ -110,7 +118,8 @@ pub async fn move_one(state: State<SharedState>, body: Bytes) -> ApiResult<Json<
         .await
         .map_err(|e| ApiError::internal(format!("移动失败：{e}")))?
         .map_err(|e| ApiError::bad(format!("移动失败：{e}")))?;
-    state.dir_sizes.invalidate();
+    state.dir_sizes.invalidate_ancestors(&root, &src);
+    state.dir_sizes.invalidate_ancestors(&root, &target);
     state.log.line(&format!(
         "移动：{} → {}",
         name_of(&src),
@@ -175,11 +184,15 @@ pub async fn move_many(state: State<SharedState>, body: Bytes) -> ApiResult<Json
         return Err(ApiError::bad("目标不是文件夹"));
     }
     let targets = collect_targets(&root, &srcs, &dest_dir)?;
-    let task = state
+    let Some(task) = state
         .tasks
-        .create("move", format!("正在移动 {} 个项目 ...", targets.len()));
+        .try_create_heavy("move", format!("正在移动 {} 个项目 ...", targets.len()))
+    else {
+        return Err(ApiError::too_many("当前后台任务过多，请稍后重试"));
+    };
     let state_t = state.clone();
     let task_t = task.clone();
+    let root_t = root.clone();
     tokio::task::spawn_blocking(move || {
         let total: u64 = targets
             .iter()
@@ -189,15 +202,29 @@ pub async fn move_many(state: State<SharedState>, body: Bytes) -> ApiResult<Json
         let mut ok = 0;
         let mut fails = Vec::new();
         for (src, dst) in &targets {
+            if task_t.is_cancelled() {
+                break;
+            }
             match fsops::move_any(src, dst, &task_t) {
                 Ok(_) => {
                     ok += 1;
+                    state_t.dir_sizes.invalidate_ancestors(&root_t, src);
+                    state_t.dir_sizes.invalidate_ancestors(&root_t, dst);
                     state_t.log.line(&format!("移动：{} 完成", name_of(src)));
                 }
-                Err(err) => fails.push(format!("{}：{err}", name_of(src))),
+                Err(err) => {
+                    if task_t.is_cancelled() {
+                        remove_partial(dst);
+                        break;
+                    }
+                    fails.push(format!("{}：{err}", name_of(src)));
+                }
             }
         }
-        state_t.dir_sizes.invalidate();
+        if task_t.is_cancelled() {
+            task_t.finish_cancelled("移动已取消");
+            return;
+        }
         let message = if fails.is_empty() {
             format!("移动完成：共 {ok} 个")
         } else {
@@ -247,25 +274,33 @@ pub async fn copy(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Valu
             name_of(&target)
         )));
     }
-    let task = state
+    let Some(task) = state
         .tasks
-        .create("copy", format!("正在复制 {} ...", name_of(&src)));
+        .try_create_heavy("copy", format!("正在复制 {} ...", name_of(&src)))
+    else {
+        return Err(ApiError::too_many("当前后台任务过多，请稍后重试"));
+    };
     let state_t = state.clone();
     let task_t = task.clone();
     let src2 = src.clone();
     let target2 = target.clone();
+    let root_t = root.clone();
     tokio::task::spawn_blocking(move || {
         let (_, total) = fsops::prewalk_bytes(&src2);
         task_t.set_total(total);
         match fsops::copy_any(&src2, &target2, &task_t) {
             Ok(_) => {
-                state_t.dir_sizes.invalidate();
+                state_t.dir_sizes.invalidate_ancestors(&root_t, &target2);
                 state_t.log.line(&format!("复制：{} 完成", name_of(&src2)));
                 task_t.finish_done("复制完成", None);
             }
             Err(err) => {
-                let _ = remove_partial(&target2);
-                task_t.finish_failed(format!("复制失败：{err}"));
+                remove_partial(&target2);
+                if task_t.is_cancelled() {
+                    task_t.finish_cancelled("复制已取消");
+                } else {
+                    task_t.finish_failed(format!("复制失败：{err}"));
+                }
             }
         }
     });
@@ -301,11 +336,15 @@ pub async fn copy_many(state: State<SharedState>, body: Bytes) -> ApiResult<Json
         return Err(ApiError::bad("目标不是文件夹"));
     }
     let targets = collect_targets(&root, &srcs, &dest_dir)?;
-    let task = state
+    let Some(task) = state
         .tasks
-        .create("copy", format!("正在复制 {} 个项目 ...", targets.len()));
+        .try_create_heavy("copy", format!("正在复制 {} 个项目 ...", targets.len()))
+    else {
+        return Err(ApiError::too_many("当前后台任务过多，请稍后重试"));
+    };
     let state_t = state.clone();
     let task_t = task.clone();
+    let root_t = root.clone();
     tokio::task::spawn_blocking(move || {
         let total: u64 = targets
             .iter()
@@ -315,18 +354,28 @@ pub async fn copy_many(state: State<SharedState>, body: Bytes) -> ApiResult<Json
         let mut ok = 0;
         let mut fails = Vec::new();
         for (src, dst) in &targets {
+            if task_t.is_cancelled() {
+                break;
+            }
             match fsops::copy_any(src, dst, &task_t) {
                 Ok(_) => {
                     ok += 1;
+                    state_t.dir_sizes.invalidate_ancestors(&root_t, dst);
                     state_t.log.line(&format!("复制：{} 完成", name_of(src)));
                 }
                 Err(err) => {
                     remove_partial(dst);
+                    if task_t.is_cancelled() {
+                        break;
+                    }
                     fails.push(format!("{}：{err}", name_of(src)));
                 }
             }
         }
-        state_t.dir_sizes.invalidate();
+        if task_t.is_cancelled() {
+            task_t.finish_cancelled("复制已取消");
+            return;
+        }
         let message = if fails.is_empty() {
             format!("复制完成：共 {ok} 个")
         } else {
@@ -358,9 +407,10 @@ pub async fn delete(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Va
     let state_t = state.clone();
     let task_t = task.clone();
     let rel2 = rel.clone();
+    let root_t = root.clone();
     tokio::task::spawn_blocking(move || match recycle::move_to_recycle(&state_t, &src) {
         Ok(_) => {
-            state_t.dir_sizes.invalidate();
+            state_t.dir_sizes.invalidate_ancestors(&root_t, &src);
             state_t.log.line(&format!("已移入回收站：{rel2}"));
             task_t.finish_done("删除完成（已移入回收站）", None);
         }
@@ -396,21 +446,24 @@ pub async fn delete_many(state: State<SharedState>, body: Bytes) -> ApiResult<Js
         .create("delete", format!("正在删除 {} 个项目 ...", targets.len()));
     let state_t = state.clone();
     let task_t = task.clone();
+    let root_t = root.clone();
     tokio::task::spawn_blocking(move || {
+        task_t.set_total(targets.len() as u64);
         let mut ok = 0;
         let mut fails = Vec::new();
         for target in &targets {
             match recycle::move_to_recycle(&state_t, target) {
                 Ok(_) => {
                     ok += 1;
+                    state_t.dir_sizes.invalidate_ancestors(&root_t, target);
                     state_t
                         .log
                         .line(&format!("已移入回收站：{}", name_of(target)));
                 }
                 Err(err) => fails.push(format!("{}：{err}", name_of(target))),
             }
+            task_t.add_done(1);
         }
-        state_t.dir_sizes.invalidate();
         let message = if fails.is_empty() {
             format!("删除完成：共 {ok} 个（已移入回收站）")
         } else {
@@ -439,12 +492,17 @@ pub async fn check_conflicts(state: State<SharedState>, body: Bytes) -> ApiResul
         })
         .unwrap_or_default();
     let root = state.root();
-    let mut conflicts = Vec::new();
-    for rel in rels {
-        let target = resolve_for_create(&root, &join_rel(&current, &rel))?;
-        if target.exists() {
-            conflicts.push(rel);
+    let conflicts = tokio::task::spawn_blocking(move || -> ApiResult<Vec<String>> {
+        let mut conflicts = Vec::new();
+        for rel in rels {
+            let target = resolve_for_create(&root, &join_rel(&current, &rel))?;
+            if target.exists() {
+                conflicts.push(rel);
+            }
         }
-    }
+        Ok(conflicts)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("检查同名冲突失败：{e}")))??;
     Ok(Json(json!({ "success": true, "conflicts": conflicts })))
 }

@@ -53,6 +53,9 @@ fn copy_file(src: &Path, dst: &Path, progress: Option<&Task>) -> Result<(), Stri
     let mut output = fs::File::create(dst).map_err(|e| format!("创建目标文件失败：{e}"))?;
     let mut buffer = vec![0u8; 256 * 1024];
     loop {
+        if progress.map(|t| t.is_cancelled()).unwrap_or(false) {
+            return Err("任务已取消".into());
+        }
         use std::io::Read;
         let n = input
             .read(&mut buffer)
@@ -98,6 +101,9 @@ fn copy_any_inner(src: &Path, dst: &Path, progress: Option<&Task>) -> Result<(),
         })
         .flatten()
     {
+        if progress.map(|t| t.is_cancelled()).unwrap_or(false) {
+            return Err("任务已取消".into());
+        }
         let path = entry.path();
         let Ok(emeta) = entry.metadata() else {
             continue;

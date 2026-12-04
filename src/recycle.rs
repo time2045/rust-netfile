@@ -122,6 +122,20 @@ pub fn move_to_recycle(state: &AppState, src: &Path) -> Result<PathBuf, String> 
     Ok(dest)
 }
 
+/// 覆盖写入失败时将备份条目移回原位，并同步清理回收站 meta.json 中的记录。
+pub fn rollback_recycle(state: &AppState, backup: &Path, target: &Path) {
+    let _guard = lock(state);
+    let root = state.root();
+    if std::fs::rename(backup, target).is_ok() {
+        if let Some(name) = backup.file_name().map(|n| n.to_string_lossy().to_string()) {
+            let mut meta = load_meta(&root);
+            if meta.remove(&name).is_some() {
+                save_meta(&root, &meta);
+            }
+        }
+    }
+}
+
 pub fn scan(state: &AppState) -> Vec<RecycleEntry> {
     let _guard = lock(state);
     let root = state.root();
@@ -236,6 +250,7 @@ pub fn restore(state: &AppState, names: &[String]) -> (u64, Vec<String>) {
                 meta.remove(name);
                 changed = true;
                 ok += 1;
+                state.dir_sizes.invalidate_ancestors(&root, &target);
                 state.log.line(&format!(
                     "回收站还原：{name} → {}",
                     crate::paths::rel_string(&root, &target)
@@ -246,7 +261,6 @@ pub fn restore(state: &AppState, names: &[String]) -> (u64, Vec<String>) {
     }
     if changed {
         save_meta(&root, &meta);
-        state.dir_sizes.invalidate();
     }
     (ok, fails)
 }
@@ -362,8 +376,10 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&data_dir).unwrap();
         let canonical = std::fs::canonicalize(&root).unwrap();
-        let mut cfg = AppConfig::default();
-        cfg.root_dir = canonical.to_string_lossy().to_string();
+        let cfg = AppConfig {
+            root_dir: canonical.to_string_lossy().to_string(),
+            ..Default::default()
+        };
         let log = LogStore::new(&data_dir);
         let state = AppState::new(data_dir, cfg, log, None);
 

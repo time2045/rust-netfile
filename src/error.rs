@@ -48,6 +48,10 @@ impl ApiError {
         Self::new(StatusCode::PAYLOAD_TOO_LARGE, message)
     }
 
+    pub fn too_many(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::TOO_MANY_REQUESTS, message)
+    }
+
     pub fn locked() -> Self {
         Self::new(
             StatusCode::LOCKED,
@@ -86,14 +90,3 @@ impl From<serde_json::Error> for ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
-
-pub fn success_json() -> Json<Value> {
-    Json(json!({ "success": true }))
-}
-
-pub fn json_success(message: Option<&str>) -> Json<Value> {
-    match message {
-        Some(m) => Json(json!({ "success": true, "message": m })),
-        None => Json(json!({ "success": true })),
-    }
-}
