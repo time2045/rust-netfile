@@ -523,8 +523,10 @@ function bindPaste() {
 export function initUpload({ getPath, onComplete }) {
   uploadState.getPath = getPath;
   uploadState.onComplete = onComplete;
-  bindDragAndDrop();
-  bindPaste();
+  if (!NB.read_only) {
+    bindDragAndDrop();
+    bindPaste();
+  }
   $("#btnStopUpload").addEventListener("click", () => {
     if (!uploadState.running) return;
     uploadState.stopped = true;

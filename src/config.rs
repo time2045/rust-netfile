@@ -88,6 +88,7 @@ pub struct AppConfig {
     pub max_login_failures: u32,
     pub login_block_minutes: u32,
     pub auto_start: bool,
+    pub read_only: bool,
     pub secret: String,
     pub auth_epoch: String,
 }
@@ -108,6 +109,7 @@ impl Default for AppConfig {
             max_login_failures: 5,
             login_block_minutes: 10,
             auto_start: true,
+            read_only: false,
             secret: default_secret(),
             auth_epoch: default_auth_epoch(),
         }

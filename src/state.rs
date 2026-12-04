@@ -1,6 +1,7 @@
 use crate::auth::LoginLimiter;
 use crate::config::{self, AppConfig};
 use crate::logging::LogStore;
+use crate::notes::NoteStore;
 use crate::paths::DirSizeCache;
 use crate::tasks::TaskManager;
 use crate::uploads::UploadManager;
@@ -145,6 +146,7 @@ pub struct AppState {
     pub limiter: LoginLimiter,
     pub tasks: TaskManager,
     pub uploads: UploadManager,
+    pub notes: NoteStore,
     pub recycle_lock: Mutex<()>,
     pub server: tokio::sync::Mutex<ServerControl>,
     pub running: AtomicBool,
@@ -167,6 +169,7 @@ pub struct Snapshot {
     pub data_dir: String,
     pub has_password: bool,
     pub auto_start: bool,
+    pub read_only: bool,
     pub upload_limit_mb: u64,
     pub conflict_mode: crate::config::ConflictMode,
     pub zip_compress: crate::config::ZipCompress,
@@ -209,6 +212,7 @@ impl AppState {
     ) -> Arc<Self> {
         let canonical_root =
             std::fs::canonicalize(&cfg.root_dir).unwrap_or_else(|_| PathBuf::from(&cfg.root_dir));
+        let notes = NoteStore::new(&data_dir);
         Arc::new(Self {
             data_dir,
             config: RwLock::new(cfg),
@@ -220,6 +224,7 @@ impl AppState {
             limiter: LoginLimiter::new(),
             tasks: TaskManager::new(),
             uploads: UploadManager::new(),
+            notes,
             recycle_lock: Mutex::new(()),
             server: tokio::sync::Mutex::new(ServerControl {
                 running: false,
@@ -381,6 +386,7 @@ impl AppState {
             data_dir: self.data_dir.to_string_lossy().to_string(),
             has_password: cfg.has_password(),
             auto_start: cfg.auto_start,
+            read_only: cfg.read_only,
             upload_limit_mb: cfg.upload_limit_mb,
             conflict_mode: cfg.conflict_mode,
             zip_compress: cfg.zip_compress,

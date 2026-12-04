@@ -1,7 +1,7 @@
-use crate::archive::{build_zip, unique_top_names, ZipSpec};
+use crate::archive::{build_zip, extract_zip, list_zip, unique_top_names, ZipSpec};
 use crate::auth::client_ip;
 use crate::error::{ApiError, ApiResult};
-use crate::paths::resolve_existing;
+use crate::paths::{auto_rename, resolve_existing};
 use crate::server::{get_str, get_str_opt, json_value, shared};
 use crate::state::SharedState;
 use crate::tasks::TaskResult;
@@ -99,7 +99,10 @@ fn inline_safe(mime: &str) -> bool {
     if mime == "image/svg+xml" || mime == "text/html" || mime == "application/xhtml+xml" {
         return false;
     }
-    mime.starts_with("image/") || mime.starts_with("video/") || mime.starts_with("audio/")
+    mime.starts_with("image/")
+        || mime.starts_with("video/")
+        || mime.starts_with("audio/")
+        || mime == "application/pdf"
 }
 
 fn mime_for(path: &std::path::Path) -> String {
@@ -291,6 +294,9 @@ async fn stream_response(
     }
     if inline {
         builder = builder.header(header::CACHE_CONTROL, "private, max-age=60");
+        if mime == "application/pdf" {
+            builder = builder.header(header::X_FRAME_OPTIONS, "SAMEORIGIN");
+        }
     }
     builder
         .body(body)
@@ -370,29 +376,9 @@ pub async fn download(
     .await
 }
 
-pub async fn preview(
-    state: State<SharedState>,
-    Query(query): Query<DownloadQuery>,
-) -> ApiResult<Response> {
-    let state = shared(state);
-    let rel = query
-        .path
-        .unwrap_or_default()
-        .replace('\\', "/")
-        .trim_matches('/')
-        .to_string();
-    let root = state.root();
-    let path = resolve_existing(&root, &rel)?;
-    let meta = std::fs::metadata(&path).map_err(|_| ApiError::not_found("文件不存在"))?;
-    if !meta.is_file() {
-        return Err(ApiError::not_found("文件不存在"));
-    }
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let text_like = matches!(
-        ext.as_str(),
+fn is_text_ext(ext: &str) -> bool {
+    matches!(
+        ext,
         "txt"
             | "md"
             | "log"
@@ -423,8 +409,33 @@ pub async fn preview(
             | "java"
             | "php"
             | "vue"
-    );
-    if !text_like {
+    )
+}
+
+pub async fn preview(
+    state: State<SharedState>,
+    Query(query): Query<DownloadQuery>,
+) -> ApiResult<Response> {
+    let state = shared(state);
+    let rel = query
+        .path
+        .unwrap_or_default()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let root = state.root();
+    let path = resolve_existing(&root, &rel)?;
+    let meta = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| ApiError::not_found("文件不存在"))?;
+    if !meta.is_file() {
+        return Err(ApiError::not_found("文件不存在"));
+    }
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if !is_text_ext(&ext) {
         return Err(ApiError::bad("该文件类型不支持文本预览"));
     }
     const LIMIT: u64 = 512 * 1024;
@@ -460,6 +471,129 @@ pub async fn preview(
         );
     }
     Ok(response)
+}
+
+pub async fn save_text(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
+    const MAX_EDIT_BYTES: usize = 1024 * 1024;
+    let state = shared(state);
+    let data = json_value(&body)?;
+    let rel = get_str(&data, "path")?;
+    let content = get_str(&data, "content")?;
+    if content.len() > MAX_EDIT_BYTES {
+        return Err(ApiError::too_large("在线编辑文本不能超过 1 MB"));
+    }
+    let root = state.root();
+    let path = resolve_existing(&root, &rel)?;
+    let meta = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| ApiError::not_found("文件不存在"))?;
+    if !meta.is_file() {
+        return Err(ApiError::bad("目标不是文件"));
+    }
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if !is_text_ext(&ext) {
+        return Err(ApiError::bad("该文件类型不支持在线编辑"));
+    }
+    tokio::fs::write(&path, content.as_bytes())
+        .await
+        .map_err(|e| ApiError::internal(format!("保存文件失败：{e}")))?;
+    state.dir_sizes.invalidate_ancestors(&root, &path);
+    state
+        .log
+        .line(&format!("在线编辑保存：{rel}（{} 字节）", content.len()));
+    Ok(Json(json!({ "success": true, "size": content.len() })))
+}
+
+pub async fn zip_list(
+    state: State<SharedState>,
+    Query(query): Query<DownloadQuery>,
+) -> ApiResult<Json<Value>> {
+    let state = shared(state);
+    let rel = query
+        .path
+        .unwrap_or_default()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let root = state.root();
+    let path = resolve_existing(&root, &rel)?;
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext != "zip" || !path.is_file() {
+        return Err(ApiError::bad("仅支持查看 ZIP 压缩包内容"));
+    }
+    let result = tokio::task::spawn_blocking(move || list_zip(&path))
+        .await
+        .map_err(|e| ApiError::internal(format!("读取压缩包失败：{e}")))?
+        .map_err(ApiError::bad)?;
+    Ok(Json(json!({
+        "success": true,
+        "entries": result.entries,
+        "total_entries": result.total_entries,
+        "total_size": result.total_size,
+        "truncated": result.truncated,
+    })))
+}
+
+pub async fn zip_extract(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
+    let state = shared(state);
+    let data = json_value(&body)?;
+    let rel = get_str(&data, "path")?;
+    let root = state.root();
+    let zip_path = resolve_existing(&root, &rel)?;
+    let ext = zip_path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext != "zip" || !zip_path.is_file() {
+        return Err(ApiError::bad("仅支持解压 ZIP 压缩包"));
+    }
+    let parent = zip_path
+        .parent()
+        .ok_or_else(|| ApiError::bad("无法定位压缩包所在目录"))?;
+    let stem = zip_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "解压文件".into());
+    let dest_dir = auto_rename(&parent.join(&stem));
+    let dest_name = dest_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or(stem);
+    let Some(task) = state
+        .tasks
+        .try_create_heavy("unzip", format!("正在解压到 {dest_name} ..."))
+    else {
+        return Err(ApiError::too_many("当前后台任务过多，请稍后重试"));
+    };
+    let task_id = task.id.clone();
+    let task_t = task.clone();
+    let state_t = state.clone();
+    let root_t = root.clone();
+    tokio::task::spawn_blocking(move || match extract_zip(&zip_path, &dest_dir, &task_t) {
+        Ok((files, _bytes)) => {
+            state_t.dir_sizes.invalidate_ancestors(&root_t, &dest_dir);
+            state_t
+                .log
+                .line(&format!("解压完成：{rel} → {dest_name}（共 {files} 个文件）"));
+            task_t.finish_done(format!("解压完成：已解压 {files} 个文件到 {dest_name}"), None);
+        }
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&dest_dir);
+            if task_t.is_cancelled() {
+                task_t.finish_cancelled("解压已取消");
+            } else {
+                task_t.finish_failed(format!("解压失败：{err}"));
+            }
+        }
+    });
+    Ok(Json(json!({ "success": true, "task_id": task_id })))
 }
 
 fn zip_filename(folder: &str) -> String {

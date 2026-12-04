@@ -145,6 +145,8 @@
           <label class="field"><span>封禁时长（分钟）</span><input type="number" id="setBlockMinutes" min="1" max="1440"></label>
           <label class="check-field"><input type="checkbox" id="setIncludeFolder"><span>打包时包含顶层文件夹</span></label>
           <label class="check-field"><input type="checkbox" id="setAutoStart"><span>桌面程序启动时自动启动服务</span></label>
+          <label class="check-field"><input type="checkbox" id="setReadOnly"><span>只读模式（仅允许浏览、预览与下载，禁止上传和修改）</span></label>
+          <label class="check-field"><input type="checkbox" id="setAutoLaunch"><span>开机自启并最小化到系统托盘</span></label>
           <div class="form-actions wide">
             <span class="hint" id="settingsHint">修改端口或监听范围后会自动重启服务。</span>
             <button class="btn primary" type="submit" id="btnSaveSettings">保存设置</button>
@@ -260,6 +262,18 @@
     <div class="modal-actions">
       <button class="btn" id="confirmCancel">取消</button>
       <button class="btn danger" id="confirmOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="qrModal">
+  <div class="modal-box qr-box">
+    <h3>手机扫码访问</h3>
+    <div class="qr-canvas" id="qrCanvas"></div>
+    <p class="qr-url" id="qrUrl"></p>
+    <div class="modal-actions">
+      <button class="btn" id="qrCopy">复制地址</button>
+      <button class="btn primary" id="qrClose">关闭</button>
     </div>
   </div>
 </div>

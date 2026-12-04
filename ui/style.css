@@ -273,3 +273,12 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--primary)
   .form-grid { grid-template-columns: 1fr; }
   .form-grid .wide { grid-column: auto; }
 }
+
+.qr-box { text-align: center; max-width: 340px; }
+.qr-canvas {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 12px; margin: 12px auto 8px;
+  background: #ffffff; border: 1px solid var(--border); border-radius: 12px;
+}
+.qr-url { margin: 4px 0 0; font-family: Consolas, monospace; font-size: 12.5px; color: var(--text-2); word-break: break-all; }
+.qr-box .modal-actions { justify-content: center; }

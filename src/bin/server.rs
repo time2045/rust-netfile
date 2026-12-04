@@ -12,6 +12,7 @@ struct Cli {
     password: Option<Option<String>>,
     max_upload_mb: Option<u64>,
     bind: Option<bool>,
+    read_only: Option<bool>,
     no_banner: bool,
     help: bool,
     version: bool,
@@ -40,6 +41,8 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
             "--version" => cli.version = true,
             "--no-banner" => cli.no_banner = true,
             "--no-password" => cli.password = Some(None),
+            "--read-only" => cli.read_only = Some(true),
+            "--read-write" => cli.read_only = Some(false),
             "--port" => {
                 let value = take_value("--port")?;
                 cli.port = Some(
@@ -86,6 +89,8 @@ fn help_text() -> String {
   --no-password          清除访问密码（局域网内可匿名访问，慎用）\n\
   --max-upload <MB>      单文件上传上限，0 表示无限制\n\
   --bind <lan|loopback>  监听 0.0.0.0 或 127.0.0.1\n\
+  --read-only            开启只读模式（仅允许浏览与下载）\n\
+  --read-write           关闭只读模式（恢复读写权限）\n\
   --no-banner            不打印启动横幅\n\
   -h, --help             显示帮助\n\
   --version              显示版本\n"
@@ -141,6 +146,9 @@ async fn main() {
     }
     if let Some(limit) = cli.max_upload_mb {
         cfg.upload_limit_mb = limit;
+    }
+    if let Some(ro) = cli.read_only {
+        cfg.read_only = ro;
     }
     match cli.password {
         Some(Some(password)) => {

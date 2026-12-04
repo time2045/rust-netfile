@@ -472,3 +472,184 @@ async fn upload_download_range_304_zip_and_recycle() {
     state.stop_server().await;
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[tokio::test]
+async fn read_only_text_edit_notes_pdf_and_zip_extract() {
+    let (state, port, base) = start_test_server(None).await;
+    let root = state.root();
+    std::fs::write(root.join("note.txt"), b"initial text").unwrap();
+    std::fs::write(root.join("sample.pdf"), b"%PDF-1.4\n%test").unwrap();
+
+    // 构造一个包含合法文件与恶意 Zip Slip 条目的测试 ZIP
+    {
+        let zip_file = std::fs::File::create(root.join("pack.zip")).unwrap();
+        let mut writer = zip::ZipWriter::new(zip_file);
+        let opts = zip::write::SimpleFileOptions::default();
+        writer.start_file("inner/hello.txt", opts).unwrap();
+        std::io::Write::write_all(&mut writer, b"zip content").unwrap();
+        writer.start_file("../escape.txt", opts).unwrap();
+        std::io::Write::write_all(&mut writer, b"evil").unwrap();
+        writer.finish().unwrap();
+    }
+
+    let ping = send_http(port, "GET", "/api/ping", &[], &[]).await;
+    let csrf = ping.cookies().get("nb_csrf").cloned().unwrap();
+    let cookie = format!("nb_csrf={csrf}");
+
+    // 1. 文本在线编辑保存
+    let save = send_http(
+        port,
+        "POST",
+        "/api/text/save",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"path":"note.txt","content":"updated content"}"#,
+    )
+    .await;
+    assert_eq!(save.status, 200);
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).unwrap(),
+        "updated content"
+    );
+
+    // 2. 跨设备文本互传 CRUD
+    let add_note = send_http(
+        port,
+        "POST",
+        "/api/notes",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"text":"https://example.com"}"#,
+    )
+    .await;
+    assert_eq!(add_note.status, 200);
+    let note_id = add_note.json()["item"]["id"].as_str().unwrap().to_string();
+
+    let notes_list = send_http(port, "GET", "/api/notes", &[("Cookie", &cookie)], &[]).await;
+    assert_eq!(notes_list.status, 200);
+    assert_eq!(notes_list.json()["items"].as_array().unwrap().len(), 1);
+
+    let del_note = send_http(
+        port,
+        "POST",
+        "/api/notes/delete",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        format!(r#"{{"id":"{note_id}"}}"#).as_bytes(),
+    )
+    .await;
+    assert_eq!(del_note.status, 200);
+
+    // 3. PDF inline 预览响应头
+    let pdf = send_http(
+        port,
+        "GET",
+        "/api/download?inline=1&path=sample.pdf",
+        &[("Cookie", &cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(pdf.status, 200);
+    assert_eq!(pdf.header("x-frame-options"), Some("SAMEORIGIN"));
+    assert!(pdf
+        .header("content-disposition")
+        .unwrap_or("")
+        .starts_with("inline;"));
+
+    // 4. ZIP 查看列表与安全解压（忽略 ../escape.txt）
+    let zlist = send_http(
+        port,
+        "GET",
+        "/api/zip/list?path=pack.zip",
+        &[("Cookie", &cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(zlist.status, 200);
+    assert_eq!(zlist.json()["total_entries"], 2);
+
+    let zext = send_http(
+        port,
+        "POST",
+        "/api/zip/extract",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"path":"pack.zip"}"#,
+    )
+    .await;
+    assert_eq!(zext.status, 200);
+    let task_id = zext.json()["task_id"].as_str().unwrap().to_string();
+    let mut done = false;
+    for _ in 0..30 {
+        let st = send_http(
+            port,
+            "GET",
+            &format!("/api/task/status?task_id={task_id}"),
+            &[("Cookie", &cookie)],
+            &[],
+        )
+        .await;
+        if st.json()["status"] == "done" {
+            done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(done, "unzip task should finish");
+    assert_eq!(
+        std::fs::read_to_string(root.join("pack/inner/hello.txt")).unwrap(),
+        "zip content"
+    );
+    assert!(!root.join("escape.txt").exists());
+
+    // 5. 只读模式拦截写接口、放行读接口
+    let mut cfg = state.cfg();
+    cfg.read_only = true;
+    state.replace_config(cfg);
+
+    let ro_mkdir = send_http(
+        port,
+        "POST",
+        "/api/mkdir",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"current_path":"","name":"blocked"}"#,
+    )
+    .await;
+    assert_eq!(ro_mkdir.status, 403);
+
+    let ro_note = send_http(
+        port,
+        "POST",
+        "/api/notes",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"text":"blocked"}"#,
+    )
+    .await;
+    assert_eq!(ro_note.status, 403);
+
+    let ro_list = send_http(port, "GET", "/api/list", &[("Cookie", &cookie)], &[]).await;
+    assert_eq!(ro_list.status, 200);
+
+    state.stop_server().await;
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -15,6 +15,7 @@ pub mod api_auth;
 pub mod api_download;
 pub mod api_files;
 pub mod api_list;
+pub mod api_notes;
 pub mod api_speed;
 pub mod api_upload;
 pub mod assets;
@@ -35,6 +36,11 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/api/folders", get(api_list::folders))
         .route("/api/download", get(api_download::download))
         .route("/api/preview", get(api_download::preview))
+        .route("/api/text/save", post(api_download::save_text))
+        .route("/api/zip/list", get(api_download::zip_list))
+        .route("/api/zip/extract", post(api_download::zip_extract))
+        .route("/api/notes", get(api_notes::list).post(api_notes::add))
+        .route("/api/notes/delete", post(api_notes::delete))
         .route("/api/download_folder", post(api_download::download_folder))
         .route("/api/download_many", post(api_download::download_many))
         .route("/api/download_file", get(api_download::download_file))
@@ -56,6 +62,7 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/api/upload/abort", post(api_upload::abort))
         .route("/api/speed/down", get(api_speed::down))
         .route("/api/speed/up", post(api_speed::up))
+        .route_layer(middleware::from_fn_with_state(state.clone(), read_only_guard))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     Router::new()
@@ -134,7 +141,7 @@ async fn security_headers(req: Request, next: Next) -> Response {
         .unwrap_or(false);
     if is_html {
         headers.entry(header::HeaderName::from_static("content-security-policy")).or_insert(HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
         ));
         headers
             .entry(header::CACHE_CONTROL)
@@ -207,6 +214,41 @@ async fn csrf_guard(
         }
     }
     Ok(response)
+}
+
+fn is_write_api(method: &axum::http::Method, path: &str) -> bool {
+    if !auth::is_mutating(method) {
+        return false;
+    }
+    matches!(
+        path,
+        "/api/mkdir"
+            | "/api/rename"
+            | "/api/move"
+            | "/api/move_many"
+            | "/api/copy"
+            | "/api/copy_many"
+            | "/api/delete"
+            | "/api/delete_many"
+            | "/api/upload/chunk"
+            | "/api/upload/complete"
+            | "/api/upload/abort"
+            | "/api/text/save"
+            | "/api/zip/extract"
+            | "/api/notes"
+            | "/api/notes/delete"
+    )
+}
+
+async fn read_only_guard(
+    State(state): State<SharedState>,
+    req: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    if state.cfg().read_only && is_write_api(req.method(), req.uri().path()) {
+        return Err(ApiError::forbidden("当前为只读模式，禁止修改或上传文件"));
+    }
+    Ok(next.run(req).await)
 }
 
 async fn require_auth(
@@ -289,6 +331,7 @@ async fn config_js(
         "version": crate::config::APP_VERSION,
         "locked": state.is_locked(),
         "has_password": cfg.has_password(),
+        "read_only": cfg.read_only,
         "conflict_mode": cfg.conflict_mode.as_str(),
         "upload_limit_bytes": crate::config::upload_limit_bytes(&cfg),
     })

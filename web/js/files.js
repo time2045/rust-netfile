@@ -1,5 +1,5 @@
 import {
-  $, $$, api, closeModal, confirmDialog, debounce, el, fileIcon, icon, navigate, openModal,
+  NB, $, $$, api, closeModal, confirmDialog, debounce, el, fileIcon, icon, navigate, openModal,
   rootUrl, sleep, toast,
 } from "./core.js";
 import {
@@ -7,6 +7,7 @@ import {
 } from "./preview.js";
 import { initUpload, uploadFiles } from "./upload.js";
 import { initSpeedTest } from "./speed.js";
+import { initNotes } from "./notes.js";
 
 const MAX_THUMB_BYTES = 15 * 1024 * 1024;
 
@@ -244,6 +245,38 @@ function parentPathOf(item) {
   return parts.join("/") || "根目录";
 }
 
+function openItemPreview(item) {
+  const gallery = state.items.filter((x) => !x.is_dir && isThumbImage(x.name));
+  openPreview(item, {
+    gallery,
+    onExtract: extractZip,
+    onSaved: () => loadFiles({ silent: true }),
+  });
+}
+
+async function extractZip(item) {
+  const choice = await confirmDialog({
+    title: "解压压缩包",
+    message: `确定将 [${item.name}] 解压到当前目录的同名文件夹中？`,
+    okText: "开始解压",
+    danger: false,
+  });
+  if (choice !== "ok") return;
+  showTask("正在解压…", { cancellable: true });
+  try {
+    const result = await api("/api/zip/extract", { method: "POST", body: { path: item.rel_path } });
+    state.activeTaskId = result.task_id;
+    const done = await waitTask(result.task_id, (data) => setTaskProgress(data.done, data.total, data.message));
+    hideTask();
+    if (!done) return;
+    toast(done.message || "解压完成", "success");
+    loadFiles({ silent: true });
+  } catch (err) {
+    hideTask();
+    toast(err.message);
+  }
+}
+
 function buildRow(item) {
   const tr = el("tr");
   tr.dataset.path = item.rel_path;
@@ -276,7 +309,7 @@ function buildRow(item) {
     link.addEventListener("click", (event) => {
       if (previewable(item.name)) {
         event.preventDefault();
-        openPreview(item);
+        openItemPreview(item);
       }
     });
   }
@@ -300,13 +333,15 @@ function buildRow(item) {
     const view = el("button", "btn btn-secondary btn-sm", "预览");
     view.type = "button";
     view.disabled = !previewable(item.name);
-    view.addEventListener("click", () => openPreview(item));
+    view.addEventListener("click", () => openItemPreview(item));
     actions.appendChild(view);
   }
-  actions.appendChild(actionButton("重命名", "i-edit", "rename", item, "btn btn-secondary btn-sm"));
-  actions.appendChild(actionButton("移动", "i-move", "move", item, "btn btn-secondary btn-sm"));
-  actions.appendChild(actionButton("复制", "i-copy", "copy", item, "btn btn-secondary btn-sm"));
-  actions.appendChild(actionButton("删除", "i-trash", "delete", item, "btn btn-danger btn-sm"));
+  if (!NB.read_only) {
+    actions.appendChild(actionButton("重命名", "i-edit", "rename", item, "btn btn-secondary btn-sm"));
+    actions.appendChild(actionButton("移动", "i-move", "move", item, "btn btn-secondary btn-sm"));
+    actions.appendChild(actionButton("复制", "i-copy", "copy", item, "btn btn-secondary btn-sm"));
+    actions.appendChild(actionButton("删除", "i-trash", "delete", item, "btn btn-danger btn-sm"));
+  }
   tdActions.appendChild(actions);
   tr.appendChild(tdActions);
 
@@ -364,7 +399,7 @@ function buildCard(item) {
   card.appendChild(meta);
   card.addEventListener("click", () => {
     if (item.is_dir) navigate(urlForListing({ path: item.rel_path, q: "", page: 1 }));
-    else if (previewable(item.name)) openPreview(item);
+    else if (previewable(item.name)) openItemPreview(item);
     else window.location.href = downloadUrl(item.rel_path);
   });
   return card;
@@ -379,8 +414,9 @@ function toggleSelection(path, selected) {
 function renderSelection() {
   const count = state.selection.size;
   $("#selectionInfo").textContent = count ? "已选 " + count + " 项" : "";
-  ["btnBatchDownload", "btnBatchCopy", "btnBatchMove", "btnBatchDelete"].forEach((id) => {
-    $("#" + id).classList.toggle("hidden", count === 0);
+  $("#btnBatchDownload").classList.toggle("hidden", count === 0);
+  ["btnBatchCopy", "btnBatchMove", "btnBatchDelete"].forEach((id) => {
+    $("#" + id).classList.toggle("hidden", count === 0 || !!NB.read_only);
   });
   const scope = state.mode === "grid" ? "#gridView" : "#fileBody";
   const visible = $$(scope + " .item-check[data-path]");
@@ -862,6 +898,11 @@ function bindToolbar() {
 }
 
 export function initFiles() {
+  if (NB.read_only) {
+    ["btnUploadFiles", "btnUploadFolder", "btnNewFolder"].forEach((id) => {
+      $("#" + id)?.classList.add("hidden");
+    });
+  }
   bindTableEvents();
   bindToolbar();
   initUpload({
@@ -870,6 +911,7 @@ export function initFiles() {
   });
   initSpeedTest();
   initPreviewCleanup();
+  initNotes();
   $("#searchInput").addEventListener("keydown", (event) => {
     if (event.key === "Escape") clearSearch();
   });

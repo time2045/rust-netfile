@@ -200,7 +200,9 @@ impl TaskManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let active = guard
             .values()
-            .filter(|t| !t.is_finished() && matches!(t.kind.as_str(), "zip" | "copy" | "move"))
+            .filter(|t| {
+                !t.is_finished() && matches!(t.kind.as_str(), "zip" | "unzip" | "copy" | "move")
+            })
             .count();
         if active >= MAX_CONCURRENT_HEAVY {
             return None;
