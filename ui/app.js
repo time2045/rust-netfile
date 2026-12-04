@@ -1,3 +1,5 @@
+import { createQrSvg } from "./qrcode.js";
+
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 const hasTauri = !!(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
@@ -126,6 +128,7 @@ function setPage(page) {
   }
   if (page === "settings") {
     if (!settingsDirty) fillSettings();
+    loadAutoLaunch();
     if (!$("#ngBackend").value && snapshot) $("#ngBackend").value = `127.0.0.1:${snapshot.port}`;
   } else if (page === "logs") {
     loadLogs();
@@ -162,7 +165,7 @@ function renderSnapshot() {
   if (currentPage === "overview") {
     $("#statusDot").className = "dot " + (locked ? "warn" : running ? "ok" : "bad");
     $("#statusTitle").textContent = locked ? "服务已锁定" : running ? "服务运行中" : "服务已停止";
-    $("#statusHint").textContent = `${running ? "端口 " + snap.port + " · " : ""}共享目录 ${snap.root_dir}`;
+    $("#statusHint").textContent = `${running ? "端口 " + snap.port + " · " : ""}${snap.read_only ? "只读模式 · " : ""}共享目录 ${snap.root_dir}`;
     $("#btnStart").disabled = running;
     $("#btnStop").disabled = !running;
     $("#btnLock").disabled = locked || !running;
@@ -217,6 +220,10 @@ function renderUrls() {
       open.addEventListener("click", async () => {
         try { await invoke("open_url", { url }); } catch (err) { toast(errText(err)); }
       });
+      const qr = document.createElement("button");
+      qr.className = "url-copy";
+      qr.textContent = "二维码";
+      qr.addEventListener("click", () => openQrModal(url));
       const copy = document.createElement("button");
       copy.className = "url-copy";
       copy.textContent = "复制";
@@ -224,13 +231,39 @@ function renderUrls() {
         if (await copyText(url)) toast("地址已复制", "success");
         else toast("复制失败，请手动选择");
       });
-      row.append(open, copy);
+      row.append(open, qr, copy);
       list.appendChild(row);
     }
   }
   $("#urlHint").textContent = urls.length
     ? "局域网设备使用上述地址访问；Web 页只提供文件操作。"
     : "启动服务后可在此复制访问地址。";
+}
+
+let currentQrUrl = "";
+function openQrModal(url) {
+  currentQrUrl = url;
+  const box = $("#qrCanvas");
+  box.innerHTML = "";
+  try {
+    box.appendChild(createQrSvg(url, 210));
+  } catch (err) {
+    toast(errText(err));
+    return;
+  }
+  $("#qrUrl").textContent = url;
+  $("#qrModal").classList.add("open");
+}
+
+function closeQrModal() {
+  $("#qrModal").classList.remove("open");
+}
+
+async function loadAutoLaunch() {
+  try {
+    const enabled = await invoke("get_auto_launch");
+    $("#setAutoLaunch").checked = !!enabled;
+  } catch (e) {}
 }
 
 function fillSettings() {
@@ -248,6 +281,7 @@ function fillSettings() {
   $("#setMaxFailures").value = snap.max_login_failures;
   $("#setBlockMinutes").value = snap.login_block_minutes;
   $("#setAutoStart").checked = !!snap.auto_start;
+  $("#setReadOnly").checked = !!snap.read_only;
   $("#pwdState").textContent = snap.has_password ? "已设置" : "未设置（可匿名访问）";
   if (!$("#ngBackend").value) $("#ngBackend").value = `127.0.0.1:${snap.port}`;
 }
@@ -276,6 +310,7 @@ async function saveSettings(event) {
     maxLoginFailures: number("#setMaxFailures"),
     loginBlockMinutes: number("#setBlockMinutes"),
     autoStart: $("#setAutoStart").checked,
+    readOnly: $("#setReadOnly").checked,
   };
   if (!payload.rootDir) { toast("共享目录不能为空", "warning"); return; }
   const checks = [
@@ -659,8 +694,30 @@ function initChrome() {
   $("#confirmModal").addEventListener("mousedown", (event) => {
     if (event.target === $("#confirmModal")) finishConfirm(false);
   });
+  $("#qrClose").addEventListener("click", closeQrModal);
+  $("#qrCopy").addEventListener("click", async () => {
+    if (currentQrUrl && await copyText(currentQrUrl)) toast("地址已复制", "success");
+    else toast("复制失败，请手动选择");
+  });
+  $("#qrModal").addEventListener("mousedown", (event) => {
+    if (event.target === $("#qrModal")) closeQrModal();
+  });
+  $("#setAutoLaunch").addEventListener("change", async (event) => {
+    const enabled = event.target.checked;
+    try {
+      const actual = await invoke("set_auto_launch", { enabled });
+      event.target.checked = !!actual;
+      toast(actual ? "已开启开机自启" : "已关闭开机自启", "success");
+    } catch (err) {
+      event.target.checked = !enabled;
+      toast(errText(err));
+    }
+  });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") finishConfirm(false);
+    if (event.key === "Escape") {
+      finishConfirm(false);
+      closeQrModal();
+    }
   });
 }
 
@@ -694,7 +751,9 @@ const demo = {
   maxLoginFailures: 5,
   loginBlockMinutes: 10,
   autoStart: true,
-  version: "1.1.3",
+  readOnly: false,
+  autoLaunch: false,
+  version: "1.2.0",
   recycle: [
     { name: "旧报告_20261120_101500", orig: "资料/旧报告.docx", deleted_ts: Date.now() / 1000 - 3600, size: 52840, is_dir: false, days_left: 29 },
     { name: "临时目录_20261119_182000", orig: "临时目录", deleted_ts: Date.now() / 1000 - 90000, size: 0, is_dir: true, days_left: 27 },
@@ -711,6 +770,7 @@ function demoSnapshot() {
     data_dir: demo.dataDir,
     has_password: demo.password,
     auto_start: demo.autoStart,
+    read_only: demo.readOnly,
     upload_limit_mb: demo.uploadLimitMb,
     conflict_mode: demo.conflictMode,
     zip_compress: demo.zipCompress,
@@ -779,9 +839,11 @@ function demoInvoke(cmd, args = {}) {
     demo.zipCompress = s.zipCompress; demo.zipIncludeFolder = s.zipIncludeFolder;
     demo.recycleDays = s.recycleDays; demo.sessionHours = s.sessionHours;
     demo.maxLoginFailures = s.maxLoginFailures; demo.loginBlockMinutes = s.loginBlockMinutes;
-    demo.autoStart = s.autoStart;
+    demo.autoStart = s.autoStart; demo.readOnly = !!s.readOnly;
     return Promise.resolve({ snapshot: demoSnapshot(), restarting: false, message: "设置已保存并生效" });
   }
+  if (cmd === "get_auto_launch") return Promise.resolve(demo.autoLaunch);
+  if (cmd === "set_auto_launch") { demo.autoLaunch = !!args.enabled; return Promise.resolve(demo.autoLaunch); }
   if (cmd === "reset_password") { demo.password = !!args.newPassword; return Promise.resolve(demoSnapshot()); }
   if (cmd === "get_logs") return Promise.resolve(demoLogs(args.kind, args.page || 1, args.pageSize || 50));
   if (cmd === "clear_logs") return Promise.resolve(null);

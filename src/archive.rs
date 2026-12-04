@@ -1,15 +1,19 @@
 use crate::config::ZipCompress;
-use crate::paths::{is_link_like, is_system_dir};
+use crate::paths::{is_link_like, is_system_dir, validate_name};
 use crate::tasks::Task;
+use serde::Serialize;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
-use zip::ZipWriter;
+use zip::{ZipArchive, ZipWriter};
 
 const MAX_ENTRIES: usize = 200_000;
+const MAX_LIST_ENTRIES: usize = 2_000;
+const MAX_EXTRACT_ENTRIES: usize = 50_000;
+const MAX_EXTRACT_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 
 pub struct ZipSpec {
     pub path: PathBuf,
@@ -232,4 +236,164 @@ pub fn unique_top_names(sources: &[PathBuf]) -> Vec<(PathBuf, String)> {
         out.push((src.clone(), candidate));
     }
     out
+}
+
+#[derive(Serialize)]
+pub struct ZipEntryInfo {
+    pub name: String,
+    pub size: u64,
+    pub is_dir: bool,
+}
+
+#[derive(Serialize)]
+pub struct ZipListResult {
+    pub entries: Vec<ZipEntryInfo>,
+    pub total_entries: usize,
+    pub total_size: u64,
+    pub truncated: bool,
+}
+
+/// 严格校验 ZIP 内条目路径，防止 Zip Slip 路径穿越、绝对路径、系统保留目录及 Windows 设备名。
+pub fn sanitize_zip_entry(raw: &str) -> Option<PathBuf> {
+    if raw.is_empty() || raw.contains('\0') {
+        return None;
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return None;
+    }
+    let trimmed = normalized.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut rel = PathBuf::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            return None;
+        }
+        if validate_name(seg).is_err() {
+            return None;
+        }
+        rel.push(seg);
+    }
+    Some(rel)
+}
+
+pub fn list_zip(zip_path: &Path) -> Result<ZipListResult, String> {
+    let file = fs::File::open(zip_path).map_err(|e| format!("无法打开压缩包：{e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("无法解析压缩包：{e}"))?;
+    let total_entries = archive.len();
+    let mut entries = Vec::new();
+    let mut total_size = 0u64;
+    let truncated = total_entries > MAX_LIST_ENTRIES;
+    for i in 0..total_entries {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取压缩包条目失败：{e}"))?;
+        let is_dir = entry.is_dir();
+        let size = if is_dir { 0 } else { entry.size() };
+        total_size = total_size.saturating_add(size);
+        if entries.len() < MAX_LIST_ENTRIES {
+            entries.push(ZipEntryInfo {
+                name: entry.name().to_string(),
+                size,
+                is_dir,
+            });
+        }
+    }
+    Ok(ZipListResult {
+        entries,
+        total_entries,
+        total_size,
+        truncated,
+    })
+}
+
+pub fn extract_zip(zip_path: &Path, dest_dir: &Path, task: &Task) -> Result<(u64, u64), String> {
+    let file = fs::File::open(zip_path).map_err(|e| format!("无法打开压缩包：{e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("无法解析压缩包：{e}"))?;
+    let count = archive.len();
+    if count > MAX_EXTRACT_ENTRIES {
+        return Err(format!(
+            "压缩包条目过多（超过 {MAX_EXTRACT_ENTRIES} 个），已拒绝解压"
+        ));
+    }
+    let mut total_bytes = 0u64;
+    for i in 0..count {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取压缩包条目失败：{e}"))?;
+        if !entry.is_dir() {
+            total_bytes = total_bytes.saturating_add(entry.size());
+            if total_bytes > MAX_EXTRACT_BYTES {
+                return Err("压缩包解压后体积超过 10 GB 上限，已拒绝解压".into());
+            }
+        }
+    }
+    task.set_total(total_bytes);
+    fs::create_dir_all(dest_dir).map_err(|e| format!("无法创建解压目录：{e}"))?;
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut extracted_files = 0u64;
+    let mut written_total = 0u64;
+
+    for i in 0..count {
+        if task.is_cancelled() {
+            return Err("任务已取消".into());
+        }
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取压缩包条目失败：{e}"))?;
+        let Some(rel) = sanitize_zip_entry(entry.name()) else {
+            continue;
+        };
+        let target = dest_dir.join(rel);
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(|e| format!("无法创建目录：{e}"))?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("无法创建目录：{e}"))?;
+        }
+        let mut output = fs::File::create(&target).map_err(|e| format!("创建文件失败：{e}"))?;
+        loop {
+            if task.is_cancelled() {
+                return Err("任务已取消".into());
+            }
+            let n = entry
+                .read(&mut buffer)
+                .map_err(|e| format!("读取压缩数据失败：{e}"))?;
+            if n == 0 {
+                break;
+            }
+            written_total = written_total.saturating_add(n as u64);
+            if written_total > MAX_EXTRACT_BYTES {
+                return Err("压缩包实际解压体积超过 10 GB 上限，已中止".into());
+            }
+            output
+                .write_all(&buffer[..n])
+                .map_err(|e| format!("写入文件失败：{e}"))?;
+            task.add_done(n as u64);
+        }
+        extracted_files += 1;
+    }
+    Ok((extracted_files, written_total))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zip_slip_rejected() {
+        assert!(sanitize_zip_entry("../evil.txt").is_none());
+        assert!(sanitize_zip_entry("a/../../b.txt").is_none());
+        assert!(sanitize_zip_entry("/etc/passwd").is_none());
+        assert!(sanitize_zip_entry("C:\\Windows\\win.ini").is_none());
+        assert!(sanitize_zip_entry(".recycle/a.txt").is_none());
+        assert!(sanitize_zip_entry("CON.txt").is_none());
+        assert_eq!(
+            sanitize_zip_entry("docs/hello.txt"),
+            Some(PathBuf::from("docs").join("hello.txt"))
+        );
+    }
 }

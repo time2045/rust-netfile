@@ -318,6 +318,10 @@ export async function logout() {
 export function initChrome() {
   const ver = $("#appVersion");
   if (ver) ver.textContent = "v" + NB.version;
+  if (NB.read_only) {
+    $("#roBadge")?.classList.remove("hidden");
+    document.body.classList.add("is-readonly");
+  }
   $("#brandHome")?.addEventListener("click", (event) => {
     event.preventDefault();
     navigate({ view: "files", path: "/" });

@@ -210,6 +210,8 @@ pub struct SettingsPayload {
     pub max_login_failures: u32,
     pub login_block_minutes: u32,
     pub auto_start: bool,
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Serialize)]
@@ -252,6 +254,7 @@ pub fn save_settings(
     next.max_login_failures = settings.max_login_failures;
     next.login_block_minutes = settings.login_block_minutes;
     next.auto_start = settings.auto_start;
+    next.read_only = settings.read_only;
     state.save_config(next.clone())?;
     let restarting = running && (next.port != current.port || next.bind_lan != current.bind_lan);
     if restarting {
@@ -379,6 +382,76 @@ pub fn open_url(url: String) -> Result<(), String> {
     open::that(&url).map_err(|e| format!("无法打开浏览器：{e}"))
 }
 
+#[cfg(windows)]
+fn reg_command() -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = std::process::Command::new("reg");
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+#[tauri::command]
+pub fn get_auto_launch() -> bool {
+    #[cfg(windows)]
+    {
+        reg_command()
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "NBFileManager",
+            ])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+pub fn set_auto_launch(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| format!("无法获取程序路径：{e}"))?;
+            let value = format!("\"{}\" --minimized", exe.display());
+            let out = reg_command()
+                .args([
+                    "add",
+                    key,
+                    "/v",
+                    "NBFileManager",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &value,
+                    "/f",
+                ])
+                .output()
+                .map_err(|e| format!("设置开机自启失败：{e}"))?;
+            if !out.status.success() {
+                return Err("写入开机自启注册表项失败".into());
+            }
+            Ok(true)
+        } else {
+            let _ = reg_command()
+                .args(["delete", key, "/v", "NBFileManager", "/f"])
+                .output();
+            Ok(false)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Err("当前平台不支持桌面开机自启设置".into())
+    }
+}
+
 pub fn run() {
     let exe_dir = std::env::current_exe()
         .ok()
@@ -426,12 +499,19 @@ pub fn run() {
             open_shared_dir,
             open_data_dir,
             open_logs_dir,
-            open_url
+            open_url,
+            get_auto_launch,
+            set_auto_launch
         ])
         .setup(move |app| {
             let state = app.state::<SharedState>().inner().clone();
             if let Err(err) = setup(app.handle(), state.clone()) {
                 state.log.line(&format!("系统托盘初始化失败：{err}"));
+            }
+            if tray_ready() && std::env::args().any(|arg| arg == "--minimized") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
             }
             if state.cfg().auto_start {
                 tauri::async_runtime::spawn(async move {

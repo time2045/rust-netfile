@@ -15,7 +15,7 @@ pub fn html_response(html: &'static str, _state: &AppState) -> Response {
     response.headers_mut().insert(
         HeaderName::from_static("content-security-policy"),
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
         ),
     );
     response
@@ -54,6 +54,10 @@ pub fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "js/speed.js" => (
             "application/javascript; charset=utf-8",
             include_bytes!("../../web/js/speed.js").as_slice(),
+        ),
+        "js/notes.js" => (
+            "application/javascript; charset=utf-8",
+            include_bytes!("../../web/js/notes.js").as_slice(),
         ),
         "js/app.js" => (
             "application/javascript; charset=utf-8",
