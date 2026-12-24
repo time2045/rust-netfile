@@ -222,7 +222,7 @@ pub struct SaveSettingsResult {
 }
 
 #[tauri::command]
-pub fn save_settings(
+pub async fn save_settings(
     settings: SettingsPayload,
     state: State<'_, SharedState>,
 ) -> Result<SaveSettingsResult, String> {
@@ -256,16 +256,12 @@ pub fn save_settings(
     next.auto_start = settings.auto_start;
     next.read_only = settings.read_only;
     state.save_config(next.clone())?;
-    let restarting = running && (next.port != current.port || next.bind_lan != current.bind_lan);
+    let restarting = running && (next.port != old_port || next.bind_lan != old_bind);
     if restarting {
-        let state2 = state.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            let _ = state2.restart_server(old_port, old_bind).await;
-        });
+        state.restart_server(old_port, old_bind).await?;
     }
     let message = if restarting {
-        "设置已保存，正在重启服务".to_string()
+        "设置已保存，服务已重启".to_string()
     } else {
         "设置已保存并生效".to_string()
     };
@@ -352,7 +348,7 @@ pub fn generate_nginx(backend: String, prefix: String, listen: String) -> String
 pub async fn open_web(state: State<'_, SharedState>) -> Result<String, String> {
     let state = state.inner().clone();
     if !state.running.load(Ordering::Relaxed) {
-        state.start_server().await?;
+        return Err("服务尚未启动，请先启动服务".into());
     }
     open_web_url(&state)
 }

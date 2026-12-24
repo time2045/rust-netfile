@@ -1,5 +1,5 @@
 import {
-  NB, $, $$, api, closeModal, copyText, el, extensionOf, formatSize, openModal, rootUrl,
+  NB, $, $$, api, closeModal, copyText, el, extensionOf, formatSize, icon, openModal, rootUrl,
   showLockScreen, toast,
 } from "./core.js";
 
@@ -336,8 +336,10 @@ export async function openPreview(item, { gallery = [], onExtract = null, onSave
       } else {
         for (const entry of data.entries) {
           const row = el("div", "zip-row");
+          const nameCell = el("span", "zip-name");
+          nameCell.append(icon(entry.is_dir ? "i-folder" : "i-file"), el("span", "", entry.name));
           row.append(
-            el("span", "zip-name", (entry.is_dir ? "📁 " : "📄 ") + entry.name),
+            nameCell,
             el("span", "zip-size", entry.is_dir ? "目录" : formatSize(entry.size)),
           );
           wrap.appendChild(row);
