@@ -1,12 +1,14 @@
-use crate::archive::{build_zip, extract_zip, list_zip, unique_top_names, ZipSpec};
-use crate::auth::client_ip;
+use crate::archive::{
+    build_zip, copy_zip_entry, extract_zip, inspect_zip_entry, list_zip, unique_top_names, ZipSpec,
+};
+use crate::auth::{client_ip, SessionRole};
 use crate::error::{ApiError, ApiResult};
 use crate::paths::{is_link_like, resolve_existing};
 use crate::server::{get_str, get_str_opt, json_value, shared};
 use crate::state::SharedState;
 use crate::tasks::TaskResult;
 use axum::body::{Body, Bytes};
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, Extension, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -29,6 +31,7 @@ pub struct DownloadQuery {
     path: Option<String>,
     inline: Option<String>,
     task_id: Option<String>,
+    entry: Option<String>,
 }
 
 pub fn parse_range(header_value: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, RangeError> {
@@ -105,14 +108,14 @@ fn inline_safe(mime: &str) -> bool {
         || mime == "application/pdf"
 }
 
-fn mime_for(path: &std::path::Path) -> String {
+pub(crate) fn mime_for(path: &std::path::Path) -> String {
     mime_guess::from_path(path)
         .first_or_octet_stream()
         .essence_str()
         .to_string()
 }
 
-fn range_not_satisfiable(size: u64) -> Response {
+pub(crate) fn range_not_satisfiable(size: u64) -> Response {
     let mut response = (StatusCode::RANGE_NOT_SATISFIABLE, "请求范围无效").into_response();
     response.headers_mut().insert(
         header::CONTENT_RANGE,
@@ -122,10 +125,10 @@ fn range_not_satisfiable(size: u64) -> Response {
 }
 
 #[derive(Clone)]
-struct ZipCleanup {
-    state: SharedState,
-    task_id: String,
-    path: PathBuf,
+pub(crate) struct ZipCleanup {
+    pub(crate) state: SharedState,
+    pub(crate) task_id: String,
+    pub(crate) path: PathBuf,
 }
 
 impl ZipCleanup {
@@ -218,7 +221,7 @@ fn check_not_modified(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn stream_response(
+pub(crate) async fn stream_response(
     state: SharedState,
     path: &std::path::Path,
     filename: &str,
@@ -295,7 +298,12 @@ async fn stream_response(
     if inline {
         builder = builder.header(header::CACHE_CONTROL, "private, max-age=60");
         if mime == "application/pdf" {
-            builder = builder.header(header::X_FRAME_OPTIONS, "SAMEORIGIN");
+            builder = builder
+                .header(header::X_FRAME_OPTIONS, "SAMEORIGIN")
+                .header(
+                    header::HeaderName::from_static("content-security-policy"),
+                    "default-src 'self'; object-src 'self'; frame-ancestors 'self'",
+                );
         }
     }
     builder
@@ -305,6 +313,7 @@ async fn stream_response(
 
 pub async fn download(
     state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Query(query): Query<DownloadQuery>,
@@ -316,7 +325,7 @@ pub async fn download(
         .replace('\\', "/")
         .trim_matches('/')
         .to_string();
-    let root = state.root();
+    let root = state.effective_root(role.is_guest())?;
     let path = resolve_existing(&root, &rel)?;
     if path.is_dir() {
         state.log.audit(
@@ -356,7 +365,8 @@ pub async fn download(
     let inline = matches!(query.inline.as_deref(), Some("1") | Some("true"));
     let mime = mime_for(&path);
     let allow_inline = inline && inline_safe(&mime);
-    if !allow_inline {
+    let is_initial = range.map(|(start, _)| start == 0).unwrap_or(true);
+    if !allow_inline && is_initial {
         state
             .log
             .audit("download", &filename, size, &ip, "开始下载");
@@ -391,6 +401,21 @@ fn is_text_ext(ext: &str) -> bool {
             | "ini"
             | "conf"
             | "cfg"
+            | "env"
+            | "properties"
+            | "mjs"
+            | "cjs"
+            | "jsx"
+            | "tsx"
+            | "scss"
+            | "less"
+            | "svg"
+            | "cmd"
+            | "hpp"
+            | "kt"
+            | "swift"
+            | "rb"
+            | "lua"
             | "rs"
             | "go"
             | "py"
@@ -412,8 +437,34 @@ fn is_text_ext(ext: &str) -> bool {
     )
 }
 
+fn trim_incomplete_utf8_tail(buf: &mut Vec<u8>) {
+    let check_start = buf.len().saturating_sub(4);
+    if let Err(err) = std::str::from_utf8(&buf[check_start..]) {
+        if err.error_len().is_none() {
+            buf.truncate(check_start + err.valid_up_to());
+        }
+    }
+}
+
+async fn rename_with_retry(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let mut last_err = None;
+    for attempt in 0..5 {
+        match tokio::fs::rename(from, to).await {
+            Ok(_) => return Ok(()),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < 4 {
+                    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("重命名失败")))
+}
+
 pub async fn preview(
     state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
     Query(query): Query<DownloadQuery>,
 ) -> ApiResult<Response> {
     let state = shared(state);
@@ -423,7 +474,7 @@ pub async fn preview(
         .replace('\\', "/")
         .trim_matches('/')
         .to_string();
-    let root = state.root();
+    let root = state.effective_root(role.is_guest())?;
     let path = resolve_existing(&root, &rel)?;
     let meta = tokio::fs::metadata(&path)
         .await
@@ -448,6 +499,9 @@ pub async fn preview(
         .await
         .map_err(|e| ApiError::internal(format!("读取文件失败：{e}")))?;
     let truncated = meta.len() > LIMIT;
+    if truncated {
+        trim_incomplete_utf8_tail(&mut buffer);
+    }
     let text = String::from_utf8_lossy(&buffer).to_string();
     let filename = path
         .file_name()
@@ -504,7 +558,7 @@ pub async fn save_text(state: State<SharedState>, body: Bytes) -> ApiResult<Json
         let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err(ApiError::internal(format!("保存文件失败：{err}")));
     }
-    if let Err(err) = tokio::fs::rename(&tmp_path, &path).await {
+    if let Err(err) = rename_with_retry(&tmp_path, &path).await {
         let _ = tokio::fs::remove_file(&tmp_path).await;
         return Err(ApiError::internal(format!("保存文件失败：{err}")));
     }
@@ -517,6 +571,7 @@ pub async fn save_text(state: State<SharedState>, body: Bytes) -> ApiResult<Json
 
 pub async fn zip_list(
     state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
     Query(query): Query<DownloadQuery>,
 ) -> ApiResult<Json<Value>> {
     let state = shared(state);
@@ -526,7 +581,7 @@ pub async fn zip_list(
         .replace('\\', "/")
         .trim_matches('/')
         .to_string();
-    let root = state.root();
+    let root = state.effective_root(role.is_guest())?;
     let path = resolve_existing(&root, &rel)?;
     let ext = path
         .extension()
@@ -546,6 +601,106 @@ pub async fn zip_list(
         "total_size": result.total_size,
         "truncated": result.truncated,
     })))
+}
+
+struct ChannelWriter {
+    tx: tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
+    state: SharedState,
+}
+
+impl std::io::Write for ChannelWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        self.state.stats.add_download(buf.len() as u64);
+        self.tx
+            .blocking_send(Ok(Bytes::copy_from_slice(buf)))
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "客户端已断开"))?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct ReceiverStream {
+    rx: tokio::sync::mpsc::Receiver<Result<Bytes, std::io::Error>>,
+}
+
+impl Stream for ReceiverStream {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.rx.poll_recv(cx)
+    }
+}
+
+pub async fn zip_entry(
+    state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<DownloadQuery>,
+) -> ApiResult<Response> {
+    let state = shared(state);
+    let rel = query
+        .path
+        .unwrap_or_default()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let entry_name = query.entry.unwrap_or_default();
+    if entry_name.is_empty() {
+        return Err(ApiError::bad("缺少压缩包条目路径"));
+    }
+    let root = state.effective_root(role.is_guest())?;
+    let zip_path = resolve_existing(&root, &rel)?;
+    let ext = zip_path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext != "zip" || !zip_path.is_file() {
+        return Err(ApiError::bad("目标不是有效的 ZIP 压缩包"));
+    }
+    let zip_path_inspect = zip_path.clone();
+    let entry_inspect = entry_name.clone();
+    let (filename, size) =
+        tokio::task::spawn_blocking(move || inspect_zip_entry(&zip_path_inspect, &entry_inspect))
+            .await
+            .map_err(|e| ApiError::internal(format!("读取压缩包失败：{e}")))?
+            .map_err(ApiError::bad)?;
+    let ip = client_ip(&headers, &addr);
+    state.log.audit(
+        "download",
+        &format!("{rel}/{filename}"),
+        size,
+        &ip,
+        "压缩包单文件下载",
+    );
+    let mime = mime_for(std::path::Path::new(&filename));
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let state_t = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let writer = ChannelWriter {
+            tx: tx.clone(),
+            state: state_t,
+        };
+        if let Err(err) = copy_zip_entry(&zip_path, &entry_name, writer) {
+            let _ = tx.blocking_send(Err(std::io::Error::other(err)));
+        }
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(
+            header::CONTENT_DISPOSITION,
+            content_disposition(&filename, false),
+        )
+        .header(header::CONTENT_LENGTH, size.to_string())
+        .body(Body::from_stream(ReceiverStream { rx }))
+        .map_err(|e| ApiError::internal(format!("构造响应失败：{e}")))
 }
 
 fn reserve_extract_dir(parent: &std::path::Path, stem: &str) -> Result<PathBuf, ApiError> {
@@ -678,6 +833,7 @@ async fn spawn_zip_task(
 
 pub async fn download_folder(
     state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: Bytes,
@@ -686,7 +842,7 @@ pub async fn download_folder(
     let ip = client_ip(&headers, &addr);
     let data = json_value(&body)?;
     let rel = get_str_opt(&data, "path").unwrap_or_default();
-    let root = state.root();
+    let root = state.effective_root(role.is_guest())?;
     let folder = resolve_existing(&root, &rel)?;
     if folder == root {
         return Err(ApiError::bad("不允许打包下载共享根目录"));
@@ -721,6 +877,7 @@ pub async fn download_folder(
 
 pub async fn download_many(
     state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     body: Bytes,
@@ -740,7 +897,7 @@ pub async fn download_many(
     if paths.is_empty() {
         return Err(ApiError::bad("未选择任何项目"));
     }
-    let root = state.root();
+    let root = state.effective_root(role.is_guest())?;
     let mut sources = Vec::new();
     for rel in paths {
         let path = resolve_existing(&root, &rel)?;

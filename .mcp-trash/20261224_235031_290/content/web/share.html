@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NB 文件管理器 · 文件分享</title>
+<link rel="icon" href="../favicon.ico" type="image/x-icon">
+<link rel="stylesheet" href="../static/css/login.css">
+<script src="../config.js"></script>
+<script src="../static/js/share.js" defer></script>
+</head>
+<body>
+<div class="login-card share-card">
+  <div class="login-brand">
+    <div class="logo">NB</div>
+    <div class="brand-text"><strong>NB 文件管理器</strong><span>临时文件分享</span></div>
+  </div>
+
+  <div id="shareLoading" class="share-status">正在读取分享信息…</div>
+
+  <div id="shareErrorBox" class="error hidden"></div>
+
+  <div id="shareReady" class="hidden">
+    <h1 id="shareName" class="share-name">—</h1>
+    <p class="sub" id="shareMeta">—</p>
+    <p class="share-note hidden" id="shareNote"></p>
+
+    <form id="codeForm" class="hidden" novalidate>
+      <label class="field">
+        <span>提取码</span>
+        <input type="text" id="codeInput" autocomplete="off" placeholder="请输入提取码" required>
+      </label>
+      <button type="submit" class="btn" id="btnVerify">验证并获取下载</button>
+    </form>
+
+    <div id="downloadArea" class="hidden">
+      <a class="btn share-dl-btn" id="btnDownload" href="#">下载文件</a>
+      <p class="hint" id="shareQuota"></p>
+    </div>
+  </div>
+
+  <div class="login-foot">
+    <span id="version">NB 文件管理器</span>
+    <button type="button" class="link-btn" id="themeToggle">切换主题</button>
+  </div>
+</div>
+</body>
+</html>

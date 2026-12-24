@@ -11,6 +11,7 @@ const PAGE_TITLES = {
   overview: "概览",
   settings: "服务器设置",
   logs: "日志",
+  shares: "临时分享",
   recycle: "回收站",
   about: "关于",
 };
@@ -87,7 +88,7 @@ function confirmDialog(message, { title = "操作确认", okText = "确定", dan
   $("#confirmMessage").textContent = message;
   const ok = $("#confirmOk");
   ok.textContent = okText;
-  ok.className = "btn " + (danger ? "danger" : "");
+  ok.className = "btn " + (danger ? "danger" : "primary");
   $("#confirmModal").classList.add("open");
   return new Promise((resolve) => { confirmResolver = resolve; });
 }
@@ -103,6 +104,7 @@ async function withBusy(button, fn) {
   if (!button) return;
   const label = button.querySelector("span");
   const prevText = label ? label.textContent : button.textContent;
+  const prevHtml = label ? null : button.innerHTML;
   button.disabled = true;
   if (label) label.textContent = "处理中…";
   else button.textContent = "处理中…";
@@ -112,7 +114,7 @@ async function withBusy(button, fn) {
     toast(errText(err));
   } finally {
     if (label) label.textContent = prevText;
-    else button.textContent = prevText;
+    else button.innerHTML = prevHtml;
     button.disabled = false;
     if (snapshot) renderSnapshot();
   }
@@ -138,6 +140,8 @@ function setPage(page) {
   } else if (page === "logs") {
     loadLogs();
     startLogTimer();
+  } else if (page === "shares") {
+    loadShares();
   } else if (page === "recycle") {
     loadRecycle();
   } else if (page === "about") {
@@ -198,11 +202,56 @@ function renderSnapshot() {
     $("#pathData").textContent = snap.data_dir;
     $("#pathLog").textContent = snap.log_path;
     $("#lastError").textContent = snap.last_server_error || "无";
+    $("#ovAdminPwd").textContent = snap.has_password ? "已设置" : "未设置（匿名可访问）";
+    $("#ovGuestPwd").textContent = snap.has_guest_password
+      ? (snap.guest_subpath ? `已启用（/${snap.guest_subpath}）` : "已启用（全目录只读）")
+      : "未启用";
+    $("#ovAccessMode").textContent = snap.read_only ? "全局只读" : "正常读写";
     $("#errorCard").classList.toggle("has-error", !!snap.last_server_error);
+    renderClients((snap.stats && snap.stats.clients) || []);
   }
   $("#pwdState").textContent = snap.has_password ? "已设置" : "未设置（可匿名访问）";
+  $("#guestPwdState").textContent = snap.has_guest_password
+    ? (snap.guest_subpath ? `已启用（限定目录：/${snap.guest_subpath}）` : "已启用（全目录只读）")
+    : "未启用";
   if (currentPage === "settings" && !settingsDirty) fillSettings();
   if (currentPage === "about") fillAbout();
+}
+
+function renderClients(clients) {
+  const body = $("#clientsBody");
+  const summary = $("#clientsSummary");
+  if (!body) return;
+  if (summary) summary.textContent = `${clients.length} 台在线`;
+  body.innerHTML = "";
+  if (!clients.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.className = "muted";
+    td.style.textAlign = "center";
+    td.style.padding = "18px";
+    td.textContent = "暂无活跃连接";
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  for (const c of clients) {
+    const tr = document.createElement("tr");
+    const cells = [
+      [c.ip, "mono nowrap"],
+      [c.idle_secs <= 3 ? "刚刚活跃" : `${c.idle_secs} 秒前`, "nowrap"],
+      [String(c.requests || 0), "nowrap"],
+      [c.last_path || "—", "mono path-cell"],
+    ];
+    for (const [text, cls] of cells) {
+      const td = document.createElement("td");
+      if (cls) td.className = cls;
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
 }
 
 function renderUrls() {
@@ -291,6 +340,10 @@ function fillSettings() {
   $("#setAutoStart").checked = !!snap.auto_start;
   $("#setReadOnly").checked = !!snap.read_only;
   $("#pwdState").textContent = snap.has_password ? "已设置" : "未设置（可匿名访问）";
+  $("#guestSubpath").value = snap.guest_subpath || "";
+  $("#guestPwdState").textContent = snap.has_guest_password
+    ? (snap.guest_subpath ? `已启用（限定目录：/${snap.guest_subpath}）` : "已启用（全目录只读）")
+    : "未启用";
   if (!$("#ngBackend").value) $("#ngBackend").value = `127.0.0.1:${snap.port}`;
 }
 
@@ -347,9 +400,6 @@ async function saveSettings(event) {
     fillSettings();
   } catch (err) {
     toast(errText(err));
-    await refreshSnapshot({ silent: true });
-    settingsDirty = false;
-    fillSettings();
   } finally {
     button.disabled = false;
     button.textContent = "保存设置";
@@ -374,6 +424,107 @@ async function resetPassword() {
     toast(next ? "访问密码已重置，网页登录已失效" : "访问密码已清除", "success");
   } catch (err) {
     toast(errText(err));
+  }
+}
+
+async function resetGuestPassword() {
+  const next = $("#guestPwd").value;
+  if (next !== $("#guestPwd2").value) { toast("两次输入的访客密码不一致", "warning"); return; }
+  const subpath = $("#guestSubpath").value.trim();
+  if (!next && snapshot && snapshot.has_guest_password) {
+    const ok = await confirmDialog("访客密码留空将关闭只读访客账号。确定继续吗？", {
+      title: "关闭只读访客账号", okText: "确定关闭",
+    });
+    if (!ok) return;
+  }
+  try {
+    const snap = await invoke("reset_guest_password", { newPassword: next, guestSubpath: subpath });
+    snapshot = snap;
+    $("#guestPwd").value = "";
+    $("#guestPwd2").value = "";
+    renderSnapshot();
+    toast(next ? "只读访客账号设置已保存" : "已关闭只读访客账号", "success");
+  } catch (err) {
+    toast(errText(err));
+  }
+}
+
+async function loadShares() {
+  try {
+    const data = await invoke("get_shares");
+    renderShares((data && data.items) || []);
+  } catch (err) {
+    toast("读取临时分享失败：" + errText(err));
+  }
+}
+
+function renderShares(items) {
+  const table = $("#sharesTable");
+  const body = $("#sharesBody");
+  const empty = $("#sharesEmpty");
+  const summary = $("#sharesSummary");
+  if (summary) summary.textContent = `共 ${items.length} 条临时分享记录`;
+  body.innerHTML = "";
+  empty.classList.toggle("hidden", items.length > 0);
+  table.classList.toggle("hidden", items.length === 0);
+  const urls = (snapshot && snapshot.urls) || [];
+  const base = urls.find((u) => !u.includes("127.0.0.1")) || urls[0] || `http://127.0.0.1:${(snapshot && snapshot.port) || 8888}`;
+  for (const item of items) {
+    const tr = document.createElement("tr");
+    const statusText = item.expired ? "已过期" : item.exhausted ? "次数已满" : "有效中";
+    const bad = item.expired || item.exhausted;
+    if (bad) tr.className = "fail";
+
+    const tdName = document.createElement("td");
+    tdName.className = "path-cell";
+    const b = document.createElement("b");
+    b.textContent = item.name + (item.is_dir ? "（文件夹）" : "");
+    const sub = document.createElement("div");
+    sub.className = "muted mono";
+    sub.style.fontSize = "11px";
+    sub.textContent = "/" + item.rel_path + (item.note ? ` · ${item.note}` : "");
+    tdName.append(b, sub);
+    tr.appendChild(tdName);
+
+    const cells = [
+      [statusText, "nowrap " + (bad ? "status-bad" : "status-ok")],
+      [item.has_code ? "已设" : "无", "nowrap"],
+      [item.max_downloads ? `${item.downloads} / ${item.max_downloads}` : `${item.downloads} 次`, "nowrap"],
+      [item.expires_time || "长期有效", "nowrap"],
+    ];
+    for (const [text, cls] of cells) {
+      const td = document.createElement("td");
+      td.className = cls;
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+
+    const tdAct = document.createElement("td");
+    tdAct.className = "nowrap";
+    const shareUrl = `${base}/s/${item.id}`;
+    const copyBtn = document.createElement("button");
+    copyBtn.className = "btn btn-sm";
+    copyBtn.style.marginRight = "6px";
+    copyBtn.textContent = "复制";
+    copyBtn.addEventListener("click", async () => {
+      if (await copyText(shareUrl)) toast("分享链接已复制", "success");
+      else toast("复制失败");
+    });
+    const delBtn = document.createElement("button");
+    delBtn.className = "btn btn-sm danger";
+    delBtn.textContent = "撤销";
+    delBtn.addEventListener("click", async () => {
+      try {
+        await invoke("delete_share", { id: item.id });
+        toast("已撤销分享", "info");
+        loadShares();
+      } catch (err) {
+        toast(errText(err));
+      }
+    });
+    tdAct.append(copyBtn, delBtn);
+    tr.appendChild(tdAct);
+    body.appendChild(tr);
   }
 }
 
@@ -541,6 +692,11 @@ function renderRecycle() {
     const selected = recycleState.selected.size;
     checkAll.checked = total > 0 && selected === total;
     checkAll.indeterminate = selected > 0 && selected < total;
+    $("#btnRestoreRecycle").disabled = selected === 0;
+    $("#btnPurgeRecycle").disabled = selected === 0;
+    $("#btnClearRecycle").disabled = total === 0;
+    const summary = $("#recycleSummary");
+    if (summary) summary.textContent = selected > 0 ? `共 ${total} 项 · 已选 ${selected} 项` : `共 ${total} 项`;
   };
   checkAll.addEventListener("change", () => {
     recycleState.selected.clear();
@@ -596,6 +752,7 @@ function renderRecycle() {
 async function recycleAction(kind) {
   const names = Array.from(recycleState.selected);
   if (kind !== "clear" && !names.length) { toast("请先选中要操作的条目", "warning"); return; }
+  if (kind === "clear" && !recycleState.entries.length) { toast("回收站已经为空", "info"); return; }
   if (kind === "purge" || kind === "clear") {
     const message = kind === "purge"
       ? `永久删除选中的 ${names.length} 项？此操作不可恢复。`
@@ -671,6 +828,8 @@ function initChrome() {
   $("#settingsForm").addEventListener("input", () => { settingsDirty = true; });
   $("#settingsForm").addEventListener("change", () => { settingsDirty = true; });
   $("#btnResetPwd").addEventListener("click", () => withBusy($("#btnResetPwd"), resetPassword));
+  $("#btnResetGuestPwd")?.addEventListener("click", () => withBusy($("#btnResetGuestPwd"), resetGuestPassword));
+  $("#btnRefreshShares")?.addEventListener("click", loadShares);
   $("#btnGenNginx").addEventListener("click", generateNginx);
   $("#btnCopyNginx").addEventListener("click", async () => {
     if (!nginxText) return;
@@ -714,6 +873,7 @@ function initChrome() {
     if (event.target === $("#qrModal")) closeQrModal();
   });
   $("#setAutoLaunch").addEventListener("change", async (event) => {
+    event.stopPropagation();
     const enabled = event.target.checked;
     try {
       const actual = await invoke("set_auto_launch", { enabled });
@@ -755,6 +915,8 @@ const demo = {
   running: true,
   locked: false,
   password: true,
+  guestPassword: false,
+  guestSubpath: "",
   port: 8888,
   bindLan: true,
   rootDir: "D:\\共享文件",
@@ -770,7 +932,10 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.2.4",
+  version: "1.3.0",
+  shares: [
+    { id: "a1b2c3d4e5f6", name: "产品手册.pdf", rel_path: "资料/产品手册.pdf", is_dir: false, created_time: "2026-12-24 10:00:00", expires_time: "2026-12-25 10:00:00", max_downloads: 5, downloads: 1, has_code: true, expired: false, exhausted: false, note: "客户预览" },
+  ],
   recycle: [
     { name: "旧报告_20261120_101500", orig: "资料/旧报告.docx", deleted_ts: Date.now() / 1000 - 3600, size: 52840, is_dir: false, days_left: 29 },
     { name: "临时目录_20261119_182000", orig: "临时目录", deleted_ts: Date.now() / 1000 - 90000, size: 0, is_dir: true, days_left: 27 },
@@ -786,6 +951,9 @@ function demoSnapshot() {
     root_dir: demo.rootDir,
     data_dir: demo.dataDir,
     has_password: demo.password,
+    has_guest_password: demo.guestPassword,
+    guest_subpath: demo.guestSubpath,
+    active_shares: demo.shares.length,
     auto_start: demo.autoStart,
     read_only: demo.readOnly,
     upload_limit_mb: demo.uploadLimitMb,
@@ -802,7 +970,11 @@ function demoSnapshot() {
       uptime_secs: demo.running ? 3725 : 0,
       upload_bytes: 104857600,
       download_bytes: 314572800,
-      online_clients: demo.running ? 3 : 0,
+      online_clients: demo.running ? 2 : 0,
+      clients: demo.running ? [
+        { ip: "192.168.1.20", idle_secs: 2, requests: 18, last_path: "/api/list?path=资料" },
+        { ip: "192.168.1.35", idle_secs: 14, requests: 6, last_path: "/api/download?path=照片.jpg" },
+      ] : [],
       active_requests: 0,
     },
     disk_total: 512 * 1024 * 1024 * 1024,
@@ -862,6 +1034,9 @@ function demoInvoke(cmd, args = {}) {
   if (cmd === "get_auto_launch") return Promise.resolve(demo.autoLaunch);
   if (cmd === "set_auto_launch") { demo.autoLaunch = !!args.enabled; return Promise.resolve(demo.autoLaunch); }
   if (cmd === "reset_password") { demo.password = !!args.newPassword; return Promise.resolve(demoSnapshot()); }
+  if (cmd === "reset_guest_password") { demo.guestPassword = !!args.newPassword; demo.guestSubpath = args.guestSubpath || ""; return Promise.resolve(demoSnapshot()); }
+  if (cmd === "get_shares") return Promise.resolve({ items: demo.shares });
+  if (cmd === "delete_share") { demo.shares = demo.shares.filter((s) => s.id !== args.id); return Promise.resolve(true); }
   if (cmd === "get_logs") return Promise.resolve(demoLogs(args.kind, args.page || 1, args.pageSize || 50));
   if (cmd === "clear_logs") return Promise.resolve(null);
   if (cmd === "get_recycle") return Promise.resolve({ entries: demo.recycle, days: demo.recycleDays });

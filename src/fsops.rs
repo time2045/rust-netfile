@@ -157,6 +157,9 @@ pub fn move_any(src: &Path, dst: &Path, task: &Task) -> Result<(), String> {
         Ok(_) => {
             if meta.is_file() {
                 task.add_done(meta.len());
+            } else if meta.is_dir() {
+                let (_, bytes) = prewalk_bytes(dst);
+                task.add_done(bytes);
             }
             Ok(())
         }

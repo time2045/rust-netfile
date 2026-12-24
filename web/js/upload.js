@@ -1,6 +1,6 @@
 import {
   NB, $, $$, api, confirmDialog, el, formatEta, formatSize, formatSpeed, readCookie, rootUrl,
-  sleep, toast,
+  showLockScreen, sleep, toast,
 } from "./core.js";
 
 const CHUNK_SIZE = 8 * 1024 * 1024;
@@ -15,6 +15,7 @@ const uploadState = {
   stopped: false,
   total: 0,
   done: 0,
+  resumedBytes: 0,
   start: 0,
   activeXhrs: new Set(),
   failedItems: [],
@@ -96,6 +97,7 @@ function sendChunk(row, uploadId, offset, end, onProgress) {
         location.href = rootUrl("/login");
         resolve({ ok: false, abort: true });
       } else if (xhr.status === 423) {
+        showLockScreen();
         resolve({ ok: false, abort: true });
       } else if (xhr.status >= 400 && xhr.status < 500) {
         resolve({ ok: false, perm: true, message: data.message || "请求被拒绝（" + xhr.status + "）" });
@@ -133,7 +135,7 @@ async function completeUpload(uploadId, row, mode) {
     }),
   });
   if (response.status === 401) { location.href = rootUrl("/login"); throw new Error("未登录"); }
-  if (response.status === 423) throw new Error("服务已锁定");
+  if (response.status === 423) { showLockScreen(); throw new Error("服务已锁定"); }
   let data = {};
   try { data = await response.json(); } catch (e) {}
   return { status: response.status, data };
@@ -177,6 +179,7 @@ async function uploadOne(row, mode) {
 
   offset = await uploadStatus(uploadId, row.targetPath, row.rel, total);
   row.loaded = Math.min(offset, total);
+  row.initialOffset = row.loaded;
   setBar(row.loaded);
   if (offset > 0 && offset < total) setStatus("继续上传…");
 
@@ -289,21 +292,31 @@ function addUploadRow(rel, file, targetPath) {
 function updateUploadProgress() {
   const total = uploadState.total || 1;
   let done = 0;
+  let resumed = 0;
   for (const row of uploadState.rows) {
+    if (row.outcome === "fail" && row.oversize) continue;
     done += row.outcome === "ok" ? row.file.size : Math.min(row.loaded || 0, row.file.size);
+    resumed += Math.min(row.initialOffset || 0, row.file.size);
   }
   uploadState.done = done;
   const percent = Math.min(100, Math.round(done / total * 100));
   $("#globalBar").style.width = percent + "%";
+  const pctEl = $("#globalPercent");
+  if (pctEl) pctEl.textContent = percent + "%";
   const elapsed = Math.max(0.001, (Date.now() - uploadState.start) / 1000);
-  const speed = done / elapsed;
+  const netSent = Math.max(0, done - resumed);
+  const speed = netSent / elapsed;
   const remain = Math.max(0, total - done);
-  $("#globalText").textContent = `${percent}% · ${formatSpeed(speed)} · 剩余 ${formatEta(speed > 0 ? remain / speed : Infinity)}（${formatSize(done)} / ${formatSize(total)}）`;
+  $("#globalText").textContent = `${formatSpeed(speed)} · 剩余 ${formatEta(speed > 0 ? remain / speed : Infinity)}（${formatSize(done)} / ${formatSize(total)}）`;
 }
 
 export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
+  if (NB.read_only) {
+    toast("当前为只读模式，无法上传文件", "warning");
+    return;
+  }
   if (uploadState.running) {
     toast("已有上传任务进行中，请等待完成", "warning");
     return;
@@ -322,6 +335,8 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
     if (limit > 0 && file.size > limit) oversize.push(file);
     else accepted.push(file);
   }
+  uploadState.rows = [];
+  $("#uploadList").innerHTML = "";
   $("#uploadPanel").classList.remove("hidden");
   $("#uploadList").style.display = "";
   $("#btnCollapseQueue").textContent = "收起";
@@ -329,6 +344,7 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
     for (const file of oversize) {
       const row = addUploadRow(relOf(file), file, targetPath);
       if (!row) break;
+      row.oversize = true;
       row.statusEl.textContent = "超出大小限制";
       row.statusEl.className = "u-status fail";
       row.barEl.style.width = "100%";
@@ -338,10 +354,14 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
     toast(`已跳过 ${oversize.length} 个文件：超过大小限制（${formatSize(limit)}）`, "error");
   }
   if (!accepted.length) {
-    $("#uploadPanel").classList.remove("hidden");
+    $("#globalBar").style.width = "100%";
+    const pctEl = $("#globalPercent");
+    if (pctEl) pctEl.textContent = "0%";
+    $("#globalText").textContent = `已跳过 ${oversize.length} 个超限文件`;
     return;
   }
 
+  uploadState.running = true;
   let mode = "ask";
   const configured = NB.conflict_mode || "ask";
   if (configured === "ask") {
@@ -362,12 +382,14 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
           danger: true,
         });
         if (choice === null) {
-          $("#uploadPanel").classList.add("hidden");
+          uploadState.running = false;
+          if (!oversize.length) $("#uploadPanel").classList.add("hidden");
           return;
         }
         mode = choice === "rename" ? "rename" : "overwrite";
       }
     } catch (err) {
+      uploadState.running = false;
       toast(err.message);
       return;
     }
@@ -376,11 +398,7 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
   }
 
   uploadState.stopped = false;
-  uploadState.running = true;
   uploadState.failedItems = [];
-  uploadState.rows = [];
-  $("#uploadList").innerHTML = "";
-  $("#uploadPanel").classList.remove("hidden");
   const rows = accepted.map((file) => addUploadRow(relOf(file), file, targetPath)).filter(Boolean);
   const totalBytes = accepted.reduce((sum, file) => sum + file.size, 0);
   uploadState.total = totalBytes;
@@ -390,6 +408,8 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
   $("#uploadCount").textContent = "0 / " + accepted.length;
   $("#uploadCount").classList.remove("hidden");
   $("#globalBar").style.width = "0%";
+  const pctEl = $("#globalPercent");
+  if (pctEl) pctEl.textContent = "0%";
   $("#globalText").textContent = "准备上传…";
   $("#btnStopUpload").classList.remove("hidden");
   $("#btnRetryFailed").classList.add("hidden");
@@ -437,8 +457,13 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
     $("#globalText").textContent = `上传结束：${success} 成功，${failed} 失败`;
     $("#btnRetryFailed").classList.remove("hidden");
     toast(`有 ${failed} 个文件上传失败，可点击重试`, "error");
+  } else if (oversize.length > 0) {
+    $("#globalText").textContent = `上传完成：${success} 成功，${oversize.length} 个超限已跳过`;
+    toast(`上传完成（${oversize.length} 个超限文件已跳过）`, "warning");
   } else {
     $("#globalText").textContent = "上传完成";
+    const pctDone = $("#globalPercent");
+    if (pctDone) pctDone.textContent = "100%";
     toast("上传完成", "success");
     uploadState.autoHideTimer = setTimeout(() => {
       uploadState.autoHideTimer = null;
@@ -458,12 +483,17 @@ function bindDragAndDrop() {
   const overlay = $("#dropOverlay");
   let depth = 0;
   window.addEventListener("dragenter", (event) => {
+    if (NB.read_only) return;
     event.preventDefault();
     depth++;
     overlay.classList.remove("hidden");
   });
-  window.addEventListener("dragover", (event) => event.preventDefault());
+  window.addEventListener("dragover", (event) => {
+    if (NB.read_only) return;
+    event.preventDefault();
+  });
   window.addEventListener("dragleave", (event) => {
+    if (NB.read_only) return;
     event.preventDefault();
     depth = Math.max(0, depth - 1);
     if (depth === 0) overlay.classList.add("hidden");
@@ -472,6 +502,10 @@ function bindDragAndDrop() {
     event.preventDefault();
     depth = 0;
     overlay.classList.add("hidden");
+    if (NB.read_only) {
+      toast("当前为只读模式，无法上传文件", "warning");
+      return;
+    }
     const items = event.dataTransfer?.items;
     if (!items || !items.length) return;
     const files = [];
@@ -528,6 +562,10 @@ function bindPaste() {
     }
     if (!files.length) return;
     event.preventDefault();
+    if (NB.read_only) {
+      toast("当前为只读模式，无法粘贴上传", "warning");
+      return;
+    }
     toast(`检测到 ${files.length} 个剪贴板文件，开始上传`, "info");
     uploadFiles(files);
   }, true);
@@ -536,10 +574,8 @@ function bindPaste() {
 export function initUpload({ getPath, onComplete }) {
   uploadState.getPath = getPath;
   uploadState.onComplete = onComplete;
-  if (!NB.read_only) {
-    bindDragAndDrop();
-    bindPaste();
-  }
+  bindDragAndDrop();
+  bindPaste();
   $("#btnStopUpload").addEventListener("click", () => {
     if (!uploadState.running) return;
     uploadState.stopped = true;
@@ -559,11 +595,12 @@ export function initUpload({ getPath, onComplete }) {
   });
   $("#btnClearQueue").addEventListener("click", () => {
     $$("#uploadList .upload-row").forEach((node) => {
-      const text = node.querySelector(".u-status")?.textContent || "";
-      if (["完成", "已取消", "超出大小限制", "同名冲突"].includes(text.trim())) {
+      const outcome = node.__row && node.__row.outcome;
+      if (outcome === "ok" || outcome === "cancel" || outcome === "fail") {
         node.remove();
       }
     });
+    uploadState.rows = uploadState.rows.filter((r) => !r.outcome);
     if (!$("#uploadList .upload-row")) $("#uploadPanel").classList.add("hidden");
   });
   $("#btnCollapseQueue").addEventListener("click", () => {

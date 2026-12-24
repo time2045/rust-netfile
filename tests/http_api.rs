@@ -561,6 +561,10 @@ async fn read_only_text_edit_notes_pdf_and_zip_extract() {
     assert_eq!(pdf.status, 200);
     assert_eq!(pdf.header("x-frame-options"), Some("SAMEORIGIN"));
     assert!(pdf
+        .header("content-security-policy")
+        .unwrap_or("")
+        .contains("frame-ancestors 'self'"));
+    assert!(pdf
         .header("content-disposition")
         .unwrap_or("")
         .starts_with("inline;"));
@@ -649,6 +653,275 @@ async fn read_only_text_edit_notes_pdf_and_zip_extract() {
 
     let ro_list = send_http(port, "GET", "/api/list", &[("Cookie", &cookie)], &[]).await;
     assert_eq!(ro_list.status, 200);
+
+    state.stop_server().await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn shares_mkfile_stat_zip_entry_kind_folders_and_guest_isolation() {
+    let (state, port, base) = start_test_server(Some("admin123")).await;
+    let root = state.root();
+    std::fs::create_dir_all(root.join("a_dir")).unwrap();
+    std::fs::create_dir_all(root.join("b_dir")).unwrap();
+    std::fs::create_dir_all(root.join("c,comma")).unwrap();
+    std::fs::create_dir_all(root.join("public")).unwrap();
+    std::fs::write(root.join("public/readme.txt"), b"guest visible").unwrap();
+    std::fs::write(root.join("secret.txt"), b"admin only").unwrap();
+    std::fs::write(root.join("pic.png"), b"\x89PNG").unwrap();
+
+    // 配置只读访客密码并限定在 public 子目录
+    let mut cfg = state.cfg();
+    cfg.guest_password_hash = Some(auth::hash_password("guest123").unwrap());
+    cfg.guest_subpath = "public".to_string();
+    state.replace_config(cfg);
+
+    let ping = send_http(port, "GET", "/api/ping", &[], &[]).await;
+    let csrf = ping.cookies().get("nb_csrf").cloned().unwrap();
+    let base_cookie = format!("nb_csrf={csrf}");
+
+    // 1. 管理员登录
+    let admin_login = send_http(
+        port,
+        "POST",
+        "/api/login",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &base_cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"password":"admin123"}"#,
+    )
+    .await;
+    assert_eq!(admin_login.status, 200);
+    assert_eq!(admin_login.json()["role"], "admin");
+    let admin_session = admin_login.cookies().get("nb_session").cloned().unwrap();
+    let admin_cookie = format!("nb_csrf={csrf}; nb_session={admin_session}");
+
+    // 2. /api/folders 按升序输出且 exclude_json 支持含逗号目录名
+    let folders = send_http(
+        port,
+        "GET",
+        "/api/folders?exclude_json=%5B%22c%2Ccomma%22%5D",
+        &[("Cookie", &admin_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(folders.status, 200);
+    let folders_json = folders.json();
+    let f_names: Vec<&str> = folders_json["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["name"].as_str())
+        .collect();
+    assert!(f_names.contains(&"a_dir") && f_names.contains(&"b_dir"));
+    assert!(!f_names.contains(&"c,comma"));
+    let pos_a = f_names.iter().position(|&n| n == "a_dir").unwrap();
+    let pos_b = f_names.iter().position(|&n| n == "b_dir").unwrap();
+    assert!(pos_a < pos_b, "folders must be sorted ascending: {f_names:?}");
+
+    // 3. 新建文本文件 + 属性与 SHA-256 校验 + 按类型筛选
+    let mkf = send_http(
+        port,
+        "POST",
+        "/api/mkfile",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &admin_cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"current_path":"","name":"hello.md","content":"abc"}"#,
+    )
+    .await;
+    assert_eq!(mkf.status, 200);
+
+    let st = send_http(
+        port,
+        "GET",
+        "/api/stat?path=hello.md&hash=1",
+        &[("Cookie", &admin_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(st.status, 200);
+    // sha256("abc")
+    assert_eq!(
+        st.json()["sha256"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    let imgs = send_http(
+        port,
+        "GET",
+        "/api/list?kind=image",
+        &[("Cookie", &admin_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(imgs.status, 200);
+    let img_items = imgs.json()["items"].as_array().unwrap().clone();
+    assert_eq!(img_items.len(), 1);
+    assert_eq!(img_items[0]["name"], "pic.png");
+
+    // 4. 在线压缩为 ZIP 并通过 /api/zip/entry 免解压单文件下载
+    let zc = send_http(
+        port,
+        "POST",
+        "/api/zip/create",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &admin_cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"current_path":"","paths":["hello.md"],"name":"bundle.zip"}"#,
+    )
+    .await;
+    assert_eq!(zc.status, 200);
+    let zc_task = zc.json()["task_id"].as_str().unwrap().to_string();
+    let mut zc_done = false;
+    for _ in 0..30 {
+        let s = send_http(
+            port,
+            "GET",
+            &format!("/api/task/status?task_id={zc_task}"),
+            &[("Cookie", &admin_cookie)],
+            &[],
+        )
+        .await;
+        if s.json()["status"] == "done" {
+            zc_done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(zc_done, "zip create task should finish");
+
+    let zentry = send_http(
+        port,
+        "GET",
+        "/api/zip/entry?path=bundle.zip&entry=hello.md",
+        &[("Cookie", &admin_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(zentry.status, 200);
+    assert_eq!(zentry.body, b"abc");
+
+    // 5. 临时分享链接：带提取码 + 限次 1 次
+    let sh = send_http(
+        port,
+        "POST",
+        "/api/shares",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &admin_cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        r#"{"path":"hello.md","expire_hours":24,"max_downloads":1,"code":"9527","note":"测试"}"#
+            .as_bytes(),
+    )
+    .await;
+    assert_eq!(sh.status, 200);
+    let share_id = sh.json()["item"]["id"].as_str().unwrap().to_string();
+
+    let info_no_code = send_http(
+        port,
+        "GET",
+        &format!("/api/share/info?id={share_id}"),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(info_no_code.status, 200);
+    assert_eq!(info_no_code.json()["verified"], false);
+
+    let dl_no_code = send_http(
+        port,
+        "GET",
+        &format!("/api/share/download?id={share_id}"),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(dl_no_code.status, 401);
+
+    let dl_ok = send_http(
+        port,
+        "GET",
+        &format!("/api/share/download?id={share_id}&code=9527"),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(dl_ok.status, 200);
+    assert_eq!(dl_ok.body, b"abc");
+
+    let dl_exhausted = send_http(
+        port,
+        "GET",
+        &format!("/api/share/download?id={share_id}&code=9527"),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(dl_exhausted.status, 410);
+
+    // 6. 访客登录：仅可见 public 子目录，且禁止写操作与分享
+    let guest_login = send_http(
+        port,
+        "POST",
+        "/api/login",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &base_cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"password":"guest123"}"#,
+    )
+    .await;
+    assert_eq!(guest_login.status, 200);
+    assert_eq!(guest_login.json()["role"], "guest");
+    let guest_session = guest_login.cookies().get("nb_session").cloned().unwrap();
+    let guest_cookie = format!("nb_csrf={csrf}; nb_session={guest_session}");
+
+    let glist = send_http(port, "GET", "/api/list", &[("Cookie", &guest_cookie)], &[]).await;
+    assert_eq!(glist.status, 200);
+    let glist_json = glist.json();
+    let gnames: Vec<&str> = glist_json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["name"].as_str())
+        .collect();
+    assert_eq!(gnames, vec!["readme.txt"]);
+
+    let g_escape = send_http(
+        port,
+        "GET",
+        "/api/download?path=../secret.txt",
+        &[("Cookie", &guest_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(g_escape.status, 403);
+
+    let g_mkdir = send_http(
+        port,
+        "POST",
+        "/api/mkdir",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &guest_cookie),
+            ("X-CSRF-Token", &csrf),
+        ],
+        br#"{"current_path":"","name":"x"}"#,
+    )
+    .await;
+    assert_eq!(g_mkdir.status, 403);
+
+    let g_shares = send_http(port, "GET", "/api/shares", &[("Cookie", &guest_cookie)], &[]).await;
+    assert_eq!(g_shares.status, 403);
 
     state.stop_server().await;
     let _ = std::fs::remove_dir_all(&base);

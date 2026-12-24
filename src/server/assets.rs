@@ -4,7 +4,9 @@ use axum::response::{IntoResponse, Response};
 
 pub const INDEX_HTML: &str = include_str!("../../web/index.html");
 pub const LOGIN_HTML: &str = include_str!("../../web/login.html");
+pub const SHARE_HTML: &str = include_str!("../../web/share.html");
 pub const FAVICON: &[u8] = include_bytes!("../../icons/favicon.ico");
+pub const FAVICON_SVG: &str = include_str!("../../icons/logo.svg");
 
 pub fn html_response(html: &'static str, _state: &AppState) -> Response {
     let mut response = html.into_response();
@@ -66,6 +68,10 @@ pub fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "js/login.js" => (
             "application/javascript; charset=utf-8",
             include_bytes!("../../web/js/login.js").as_slice(),
+        ),
+        "js/share.js" => (
+            "application/javascript; charset=utf-8",
+            include_bytes!("../../web/js/share.js").as_slice(),
         ),
         _ => return None,
     })

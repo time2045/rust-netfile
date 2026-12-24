@@ -179,6 +179,62 @@ pub async fn reset_password(
 }
 
 #[tauri::command]
+pub async fn reset_guest_password(
+    new_password: String,
+    guest_subpath: String,
+    state: State<'_, SharedState>,
+) -> Result<Snapshot, String> {
+    let state = state.inner().clone();
+    let mut cfg = state.cfg();
+    let clean_sub = guest_subpath
+        .replace('\\', "/")
+        .trim()
+        .trim_matches('/')
+        .to_string();
+    if !clean_sub.is_empty() {
+        crate::paths::validate_rel_path(&clean_sub)
+            .map_err(|e| format!("访客子目录路径无效：{e}"))?;
+        let root = state.root();
+        let target = crate::paths::resolve_existing(&root, &clean_sub)
+            .map_err(|_| format!("访客限定子目录 /{clean_sub} 不存在，请先在共享目录中创建"))?;
+        if !target.is_dir() {
+            return Err("访客限定路径必须是文件夹".into());
+        }
+    }
+    cfg.guest_subpath = clean_sub;
+    if new_password.is_empty() {
+        cfg.guest_password_hash = None;
+        state.log.line("桌面端已清除只读访客密码");
+    } else {
+        crate::auth::validate_password(&new_password)?;
+        let password = new_password;
+        let hash =
+            tauri::async_runtime::spawn_blocking(move || crate::auth::hash_password(&password))
+                .await
+                .map_err(|e| format!("密码处理失败：{e}"))??;
+        cfg.guest_password_hash = Some(hash);
+        state.log.line("桌面端已更新只读访客密码");
+    }
+    cfg.rotate_auth_epoch();
+    state.save_config(cfg)?;
+    Ok(state.snapshot())
+}
+
+#[tauri::command]
+pub fn get_shares(state: State<'_, SharedState>) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "items": state.shares.list() }))
+}
+
+#[tauri::command]
+pub fn delete_share(id: String, state: State<'_, SharedState>) -> bool {
+    let removed = state.shares.delete(&id);
+    if removed {
+        state.log.line(&format!("桌面端撤销临时分享：{id}"));
+    }
+    removed
+}
+
+#[tauri::command]
 pub async fn pick_directory(current: Option<String>) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut dialog = rfd::FileDialog::new();
@@ -212,6 +268,8 @@ pub struct SettingsPayload {
     pub auto_start: bool,
     #[serde(default)]
     pub read_only: bool,
+    #[serde(default)]
+    pub guest_subpath: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -255,6 +313,9 @@ pub async fn save_settings(
     next.login_block_minutes = settings.login_block_minutes;
     next.auto_start = settings.auto_start;
     next.read_only = settings.read_only;
+    if let Some(sub) = settings.guest_subpath {
+        next.guest_subpath = sub;
+    }
     state.save_config(next.clone())?;
     let restarting = running && (next.port != old_port || next.bind_lan != old_bind);
     if restarting {
@@ -482,6 +543,9 @@ pub fn run() {
             stop_server,
             set_locked,
             reset_password,
+            reset_guest_password,
+            get_shares,
+            delete_share,
             save_settings,
             get_logs,
             clear_logs,

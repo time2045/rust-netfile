@@ -3,20 +3,24 @@ import {
 } from "./core.js";
 
 function extractUrl(text) {
-  const match = String(text || "").trim().match(/^https?:\/\/\S+$/i);
+  const match = String(text || "").match(/https?:\/\/[^\s<>"'）】》]+/i);
   return match ? match[0] : null;
 }
 
-async function loadNotes() {
+async function loadNotes({ silent = false } = {}) {
   const list = $("#notesList");
   if (!list) return;
-  list.innerHTML = '<div class="tree-empty">加载中…</div>';
+  if (!silent && !list.children.length) {
+    list.innerHTML = '<div class="tree-empty">加载中…</div>';
+  }
   try {
     const data = await api("/api/notes");
     renderNotes(data.items || []);
   } catch (err) {
-    list.innerHTML = "";
-    list.appendChild(el("div", "tree-empty", err.message || "读取失败"));
+    if (!silent) {
+      list.innerHTML = "";
+      list.appendChild(el("div", "tree-empty", err.message || "读取失败"));
+    }
   }
 }
 
@@ -55,7 +59,7 @@ function renderNotes(items) {
       delBtn.addEventListener("click", async () => {
         try {
           await api("/api/notes/delete", { method: "POST", body: { id: item.id } });
-          loadNotes();
+          loadNotes({ silent: true });
         } catch (err) {
           toast(err.message);
         }
@@ -81,7 +85,7 @@ async function submitNote() {
     await api("/api/notes", { method: "POST", body: { text } });
     input.value = "";
     toast("已发送", "success");
-    loadNotes();
+    loadNotes({ silent: true });
   } catch (err) {
     toast(err.message);
   } finally {
@@ -92,10 +96,16 @@ async function submitNote() {
 export function initNotes() {
   const btn = $("#btnNotes");
   if (!btn) return;
-  if (NB.read_only) {
-    $("#notesForm")?.classList.add("hidden");
-  }
+  const syncReadOnly = () => {
+    $("#notesForm")?.classList.toggle("hidden", !!NB.read_only);
+  };
+  syncReadOnly();
+  window.addEventListener("nb:readonly-change", () => {
+    syncReadOnly();
+    if ($("#notesModal")?.classList.contains("open")) loadNotes({ silent: true });
+  });
   btn.addEventListener("click", () => {
+    syncReadOnly();
     openModal("notesModal");
     loadNotes();
   });

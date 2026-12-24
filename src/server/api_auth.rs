@@ -52,18 +52,31 @@ pub async fn login(
     let cfg = state.cfg();
     let secure = auth::request_is_secure(&headers, &addr);
     let prefix = auth::forwarded_prefix(&headers, &addr);
-    if !cfg.has_password() {
+    if !cfg.has_password() && !cfg.has_guest_password() {
         return Ok(
             Json(json!({ "success": true, "redirect": crate::server::root_path(&prefix) }))
                 .into_response(),
         );
     }
-    let hash = cfg.password_hash.clone().unwrap_or_default();
+    let admin_hash = cfg.password_hash.clone();
+    let guest_hash = cfg.guest_password_hash.clone();
     let password = data.password;
-    let verified = tokio::task::spawn_blocking(move || auth::verify_password(&hash, &password))
-        .await
-        .unwrap_or(false);
-    if !verified {
+    let matched_role = tokio::task::spawn_blocking(move || {
+        if let Some(ref h) = admin_hash {
+            if !h.trim().is_empty() && auth::verify_password(h, &password) {
+                return Some(auth::SessionRole::Admin);
+            }
+        }
+        if let Some(ref h) = guest_hash {
+            if !h.trim().is_empty() && auth::verify_password(h, &password) {
+                return Some(auth::SessionRole::Guest);
+            }
+        }
+        None
+    })
+    .await
+    .unwrap_or(None);
+    let Some(role) = matched_role else {
         state.log.line(&format!("{ip} 登录失败：密码错误"));
         if let Some(retry) =
             state
@@ -79,13 +92,17 @@ pub async fn login(
             ));
         }
         return Err(ApiError::unauthorized("密码错误，请重新输入。"));
-    }
+    };
     state.limiter.reset(&ip);
-    let session = auth::create_session_value(&cfg.secret, &cfg.auth_epoch, cfg.session_hours);
+    let session = auth::create_role_session_value(&cfg.secret, &cfg.auth_epoch, role, cfg.session_hours);
     let cookie = auth::session_cookie(&session, cfg.session_hours * 3600, secure);
-    state.log.line(&format!("{ip} 登录成功"));
+    state.log.line(&format!(
+        "{ip} 登录成功（{}）",
+        if role.is_guest() { "只读访客" } else { "管理员" }
+    ));
     let response = Json(json!({
         "success": true,
+        "role": role.as_str(),
         "redirect": crate::server::root_path(&prefix),
     }))
     .into_response();
@@ -105,16 +122,22 @@ pub async fn logout(
     with_cookie(response, auth::clear_session_cookie(secure))
 }
 
-pub async fn ping(state: State<SharedState>) -> Json<serde_json::Value> {
+pub async fn ping(state: State<SharedState>, headers: HeaderMap) -> Json<serde_json::Value> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
+    let cfg = state.cfg();
+    let role = auth::cookie_value(&headers, auth::SESSION_COOKIE)
+        .and_then(|value| auth::verify_role_session(&cfg.secret, &cfg.auth_epoch, &value))
+        .map(|(r, _)| r)
+        .unwrap_or(auth::SessionRole::Admin);
     Json(json!({
         "success": true,
         "t": now,
         "locked": state.is_locked(),
-        "read_only": state.cfg().read_only,
+        "read_only": cfg.read_only || role.is_guest(),
+        "role": role.as_str(),
         "version": config::APP_VERSION,
     }))
 }

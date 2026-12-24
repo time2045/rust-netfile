@@ -48,9 +48,11 @@ export function initSpeedTest() {
       if (data && typeof data.read_only === "boolean" && data.read_only !== !!NB.read_only) {
         NB.read_only = data.read_only;
         $("#roBadge")?.classList.toggle("hidden", !data.read_only);
+        document.body.classList.toggle("is-readonly", data.read_only);
+        window.dispatchEvent(new CustomEvent("nb:readonly-change", { detail: { readOnly: data.read_only } }));
         if (!notifiedReadOnlyChange) {
           notifiedReadOnlyChange = true;
-          toast(data.read_only ? "服务已切换为只读模式，建议刷新页面" : "服务已恢复读写模式，建议刷新页面", "info", 5000);
+          toast(data.read_only ? "服务已切换为只读模式，已更新界面权限" : "服务已恢复读写模式", "info", 4200);
         }
       }
     } catch (e) {
@@ -139,6 +141,7 @@ export function initSpeedTest() {
     if (speedRunning) return;
     speedRunning = true;
     const button = $("#btnRunSpeed");
+    const prevHtml = button.innerHTML;
     button.disabled = true;
     button.textContent = "测速中…";
     $("#speedVerdict").textContent = "";
@@ -182,7 +185,7 @@ export function initSpeedTest() {
     } finally {
       speedRunning = false;
       button.disabled = false;
-      button.textContent = "开始测速";
+      button.innerHTML = prevHtml;
     }
   });
 

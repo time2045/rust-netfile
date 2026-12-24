@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>NB 文件管理器</title>
-<link rel="icon" href="favicon.ico" type="image/x-icon">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="favicon.ico" type="image/x-icon">
 <link rel="stylesheet" href="static/css/base.css">
 <link rel="stylesheet" href="static/css/files.css">
 <script src="config.js"></script>
@@ -12,6 +13,17 @@
 </head>
 <body>
 <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="nbBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="55%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="nbShine" x1="8" y1="4" x2="42" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
   <symbol id="i-files" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></symbol>
@@ -42,20 +54,26 @@
   <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M5 10v10h14V10"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4m0-11-6.8 4"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z"/></symbol>
+  <symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4M12 11v5m-2.5-2.5h5"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.3M6.6 6.6C4.1 8.3 2 12 2 12s3.5 7 10 7c1.6 0 3.1-.4 4.4-1"/></symbol>
 </svg>
 
 <div class="app">
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand topbar-brand" id="brandHome" href="#" title="返回共享根目录">
-        <div class="brand-logo">NB</div>
+        <div class="brand-logo" aria-hidden="true"><svg class="brand-svg" viewBox="0 0 64 64"><rect x="3" y="3" width="58" height="58" rx="14" fill="url(#nbBg)"/><rect x="3" y="3" width="58" height="58" rx="14" fill="url(#nbShine)"/><path d="M14 21.5A4.5 4.5 0 0 1 18.5 17h8.2c1.2 0 2.3.5 3.1 1.4l1.8 2H45.5A4.5 4.5 0 0 1 50 24.9V43a4.5 4.5 0 0 1-4.5 4.5h-27A4.5 4.5 0 0 1 14 43V21.5Z" fill="#bae6fd"/><rect x="14" y="23" width="36" height="24.5" rx="4.5" fill="#ffffff"/><path d="M26.5 41.5V29.5m0 0-4.2 4.2m4.2-4.2 4.2 4.2" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M37.5 29v12m0 0-4.2-4.2m4.2 4.2 4.2-4.2" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
         <div class="brand-text">
           <strong>NB 文件管理器</strong>
-          <span id="appVersion">v1.2.4</span>
+          <span id="appVersion">v1.3.0</span>
         </div>
       </a>
       <div class="topbar-actions">
         <span class="badge badge-warn hidden" id="roBadge" title="当前为只读模式，仅允许浏览与下载">只读</span>
+        <button class="btn btn-secondary btn-sm hidden" id="btnShares" type="button" title="管理已创建的临时分享链接"><svg class="icon"><use href="#i-share"/></svg><span class="top-btn-label">分享管理</span></button>
         <button class="btn btn-secondary btn-sm" id="btnNotes" type="button" title="跨设备文本互传"><svg class="icon"><use href="#i-copy"/></svg><span class="notes-label">文本互传</span></button>
         <button class="net-chip" id="netChip" title="点击打开网络测速"><svg class="icon"><use href="#i-network"/></svg><span class="net-dot" id="netDot"></span><em id="netText">检测中</em></button>
         <button class="icon-btn" id="themeToggle" title="切换亮/暗主题"><svg class="icon"><use id="themeIcon" href="#i-moon"/></svg></button>
@@ -68,11 +86,14 @@
     <section class="view" id="filesView">
       <div class="crumb-row">
         <nav class="breadcrumb" id="breadcrumbs" aria-label="当前路径"></nav>
+        <button class="icon-btn" id="btnFavToggle" type="button" title="收藏当前目录"><svg class="icon"><use href="#i-star"/></svg></button>
         <div class="segmented" id="viewModeSwitch" role="group" aria-label="视图模式">
           <button data-mode="list" class="active" title="列表视图"><svg class="icon"><use href="#i-list"/></svg></button>
           <button data-mode="grid" title="网格视图"><svg class="icon"><use href="#i-grid"/></svg></button>
         </div>
       </div>
+
+      <div class="fav-bar hidden" id="favBar"></div>
 
       <div class="toolbar">
         <div class="toolbar-left" id="normalActions">
@@ -81,19 +102,31 @@
             <button class="btn split-caret" id="btnUploadMenu" type="button" title="更多上传选项" aria-label="更多上传选项"><svg class="icon"><use href="#i-chevron-down"/></svg></button>
           </div>
           <button class="btn btn-secondary" id="btnNewFolder" type="button"><svg class="icon"><use href="#i-folder-plus"/></svg>新建文件夹</button>
+          <button class="btn btn-secondary" id="btnNewFile" type="button"><svg class="icon"><use href="#i-file-plus"/></svg>新建文件</button>
         </div>
         <div class="toolbar-left batch-bar hidden" id="batchBar">
           <span class="selection-info" id="selectionInfo"></span>
           <button class="btn btn-ghost btn-sm" id="btnBatchDownload" type="button"><svg class="icon"><use href="#i-download"/></svg>下载</button>
+          <button class="btn btn-ghost btn-sm" id="btnBatchZip" type="button"><svg class="icon"><use href="#i-archive"/></svg>压缩</button>
           <button class="btn btn-ghost btn-sm" id="btnBatchCopy" type="button"><svg class="icon"><use href="#i-copy"/></svg>复制</button>
           <button class="btn btn-ghost btn-sm" id="btnBatchMove" type="button"><svg class="icon"><use href="#i-move"/></svg>移动</button>
           <button class="btn btn-ghost-danger btn-sm" id="btnBatchDelete" type="button"><svg class="icon"><use href="#i-trash"/></svg>删除</button>
           <button class="btn btn-ghost btn-sm" id="btnClearSelection" type="button">取消</button>
         </div>
         <div class="toolbar-right">
+          <select id="kindFilter" class="kind-select" aria-label="文件类型筛选" title="按文件类型筛选">
+            <option value="">全部类型</option>
+            <option value="dir">文件夹</option>
+            <option value="image">图片</option>
+            <option value="video">视频</option>
+            <option value="audio">音频</option>
+            <option value="doc">文档</option>
+            <option value="code">代码与文本</option>
+            <option value="archive">压缩包</option>
+          </select>
           <form class="search-box" id="searchForm">
             <button class="search-submit" type="submit" title="搜索"><svg class="icon"><use href="#i-search"/></svg></button>
-            <input type="search" id="searchInput" placeholder="搜索当前目录及子目录" autocomplete="off">
+            <input type="search" id="searchInput" placeholder="搜索当前目录及子目录 (/)" autocomplete="off">
           </form>
           <button class="icon-btn" id="btnRefresh" type="button" title="刷新当前目录"><svg class="icon"><use href="#i-refresh"/></svg></button>
         </div>
@@ -103,9 +136,9 @@
 
       <div class="search-notice hidden" id="searchNotice">
         <svg class="icon"><use href="#i-search"/></svg>
-        <span>搜索结果：<b id="searchKeyword"></b></span>
+        <span id="filterSummary">筛选结果</span>
         <span id="searchTruncated" class="muted hidden">（结果过多，仅显示前 5000 项）</span>
-        <button class="btn btn-ghost btn-sm" id="btnClearSearch">清除搜索</button>
+        <button class="btn btn-ghost btn-sm" id="btnClearSearch">清除筛选</button>
       </div>
 
       <div class="upload-panel hidden" id="uploadPanel">
@@ -114,11 +147,12 @@
           <div class="upload-actions">
             <button class="btn btn-secondary btn-sm hidden" id="btnRetryFailed"><svg class="icon"><use href="#i-refresh"/></svg>重试失败</button>
             <button class="btn btn-danger btn-sm hidden" id="btnStopUpload">停止上传</button>
-            <button class="btn btn-ghost btn-sm" id="btnClearQueue">清除已完成</button>
+            <button class="btn btn-ghost btn-sm" id="btnClearQueue">清除已结束</button>
             <button class="btn btn-ghost btn-sm" id="btnCollapseQueue">收起</button>
           </div>
         </div>
-        <div class="progress-track"><div class="progress-bar" id="globalBar"></div><span class="progress-text" id="globalText">准备上传…</span></div>
+        <div class="progress-meta"><span id="globalText">准备上传…</span><b id="globalPercent">0%</b></div>
+        <div class="progress-track"><div class="progress-bar" id="globalBar"></div></div>
         <div class="upload-list" id="uploadList"></div>
       </div>
 
@@ -150,7 +184,7 @@
         <div class="empty hidden" id="emptyState">
           <svg class="icon empty-icon"><use href="#i-folder"/></svg>
           <b id="emptyTitle">当前目录为空</b>
-          <span>把文件拖拽到页面，或按 Ctrl+V 粘贴即可上传</span>
+          <span id="emptyHint">把文件拖拽到页面，或按 Ctrl+V 粘贴即可上传</span>
         </div>
         <div class="grid-view hidden" id="gridView"></div>
       </div>
@@ -232,6 +266,7 @@
         <button class="btn btn-secondary btn-sm" type="button" id="previewNext">下一张 ›</button>
       </div>
       <div class="preview-btns">
+        <button class="btn btn-secondary hidden" type="button" id="previewMdRaw">源码</button>
         <button class="btn btn-secondary hidden" type="button" id="previewEdit"><svg class="icon"><use href="#i-edit"/></svg>编辑</button>
         <button class="btn btn-secondary hidden" type="button" id="previewCancelEdit">取消</button>
         <button class="btn hidden" type="button" id="previewSave">保存</button>
@@ -242,6 +277,94 @@
         <button class="btn btn-secondary" data-close="previewModal">关闭</button>
       </div>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="mkfileModal">
+  <div class="modal-box">
+    <div class="modal-head"><h3>新建文本文件</h3><button class="icon-btn" data-close="mkfileModal"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <div class="form-stack">
+      <label class="field"><span>文件名（支持 .txt / .md / .json / .py / .sh 等）</span><input type="text" id="newFileName" autocomplete="off" placeholder="例如：备忘.md"></label>
+      <label class="field"><span>初始内容（可选）</span><textarea id="newFileContent" class="code-textarea" rows="8" placeholder="输入文件内容…"></textarea></label>
+    </div>
+    <div class="modal-actions"><button class="btn btn-secondary" data-close="mkfileModal">取消</button><button class="btn" id="btnCreateFile">创建并保存</button></div>
+  </div>
+</div>
+
+<div class="modal" id="zipCreateModal">
+  <div class="modal-box modal-sm">
+    <div class="modal-head"><h3>压缩为 ZIP</h3><button class="icon-btn" data-close="zipCreateModal"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <label class="field"><span>压缩包文件名</span><input type="text" id="zipCreateName" autocomplete="off" placeholder="例如：归档.zip"></label>
+    <p class="hint" id="zipCreateHint">将选中的项目在当前目录打包为 ZIP 文件。</p>
+    <div class="modal-actions"><button class="btn btn-secondary" data-close="zipCreateModal">取消</button><button class="btn" id="btnDoZipCreate">开始压缩</button></div>
+  </div>
+</div>
+
+<div class="modal" id="statModal">
+  <div class="modal-box modal-sm">
+    <div class="modal-head"><h3>属性与校验</h3><button class="icon-btn" data-close="statModal"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <dl class="stat-dl" id="statList"></dl>
+    <div class="stat-hash-box hidden" id="statHashBox">
+      <span class="muted">SHA-256 校验值</span>
+      <code class="stat-hash" id="statHashValue">—</code>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary hidden" type="button" id="btnCalcHash">计算 SHA-256</button>
+      <button class="btn btn-secondary hidden" type="button" id="btnCopyHash"><svg class="icon"><use href="#i-copy"/></svg>复制哈希</button>
+      <button class="btn" data-close="statModal">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="shareCreateModal">
+  <div class="modal-box modal-sm">
+    <div class="modal-head"><h3>创建临时分享链接</h3><button class="icon-btn" data-close="shareCreateModal"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <p class="share-target-label" id="shareTargetLabel">—</p>
+    <div class="form-stack" id="shareCreateForm">
+      <label class="field">
+        <span>有效期</span>
+        <select id="shareExpire">
+          <option value="1">1 小时</option>
+          <option value="24" selected>24 小时（1 天）</option>
+          <option value="168">7 天</option>
+          <option value="720">30 天</option>
+          <option value="0">永久有效</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>下载次数限制</span>
+        <select id="shareMaxDl">
+          <option value="0" selected>不限制次数</option>
+          <option value="1">仅限 1 次（阅后即焚）</option>
+          <option value="5">最多 5 次</option>
+          <option value="20">最多 20 次</option>
+        </select>
+      </label>
+      <label class="field"><span>提取码（留空则无需提取码）</span><input type="text" id="shareCode" maxlength="32" autocomplete="off" placeholder="可选，例如：8848"></label>
+      <label class="field"><span>分享备注（可选）</span><input type="text" id="shareNoteInput" maxlength="120" autocomplete="off" placeholder="给接收人的说明"></label>
+    </div>
+    <div class="share-result hidden" id="shareCreatedBox">
+      <span class="muted">分享链接已生成，局域网设备可直接打开：</span>
+      <input type="text" id="shareResultUrl" readonly>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" data-close="shareCreateModal">关闭</button>
+      <button class="btn hidden" type="button" id="btnCopyShareUrl"><svg class="icon"><use href="#i-copy"/></svg>复制链接</button>
+      <button class="btn" type="button" id="btnSubmitShare">生成链接</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="sharesModal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3>临时分享管理</h3>
+      <div class="notes-head-actions">
+        <button class="btn btn-secondary btn-sm" type="button" id="btnRefreshShares"><svg class="icon"><use href="#i-refresh"/></svg>刷新</button>
+        <button class="icon-btn" data-close="sharesModal"><svg class="icon"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="notes-list" id="sharesList"></div>
   </div>
 </div>
 
