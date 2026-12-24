@@ -101,15 +101,18 @@ function finishConfirm(value) {
 
 async function withBusy(button, fn) {
   if (!button) return;
-  const text = button.textContent;
+  const label = button.querySelector("span");
+  const prevText = label ? label.textContent : button.textContent;
   button.disabled = true;
-  button.textContent = "处理中…";
+  if (label) label.textContent = "处理中…";
+  else button.textContent = "处理中…";
   try {
     await fn();
   } catch (err) {
     toast(errText(err));
   } finally {
-    button.textContent = text;
+    if (label) label.textContent = prevText;
+    else button.textContent = prevText;
     button.disabled = false;
     if (snapshot) renderSnapshot();
   }
@@ -126,7 +129,9 @@ function setPage(page) {
     clearInterval(logsState.timer);
     logsState.timer = null;
   }
-  if (page === "settings") {
+  if (page === "overview") {
+    refreshSnapshot({ silent: true });
+  } else if (page === "settings") {
     if (!settingsDirty) fillSettings();
     loadAutoLaunch();
     if (!$("#ngBackend").value && snapshot) $("#ngBackend").value = `127.0.0.1:${snapshot.port}`;
@@ -157,19 +162,22 @@ function renderSnapshot() {
   if (!snapshot) return;
   const snap = snapshot;
   const running = snap.running;
-  const locked = snap.locked;
+  const locked = running && snap.locked;
   $("#sideVersion").textContent = "v" + snap.version;
   const badge = $("#statusBadge");
-  badge.className = "badge " + (locked ? "warn" : running ? "ok" : "bad");
-  badge.textContent = locked ? "已锁定" : running ? "运行中" : "已停止";
+  badge.className = "badge " + (!running ? "bad" : locked ? "warn" : "ok");
+  badge.textContent = !running ? "已停止" : locked ? "已锁定" : "运行中";
   if (currentPage === "overview") {
-    $("#statusDot").className = "dot " + (locked ? "warn" : running ? "ok" : "bad");
-    $("#statusTitle").textContent = locked ? "服务已锁定" : running ? "服务运行中" : "服务已停止";
-    $("#statusHint").textContent = `${running ? "端口 " + snap.port + " · " : ""}${snap.read_only ? "只读模式 · " : ""}共享目录 ${snap.root_dir}`;
-    $("#btnStart").disabled = running;
-    $("#btnStop").disabled = !running;
-    $("#btnLock").disabled = locked || !running;
-    $("#btnUnlock").disabled = !locked;
+    $("#statusDot").className = "dot " + (!running ? "bad" : locked ? "warn" : "ok");
+    $("#statusTitle").textContent = !running ? "服务已停止" : locked ? "服务已锁定" : "服务运行中";
+    const hintText = `${running ? "端口 " + snap.port + " · " : ""}${snap.read_only ? "只读模式 · " : ""}共享目录 ${snap.root_dir}`;
+    $("#statusHint").textContent = hintText;
+    $("#statusHint").title = hintText;
+    $("#btnStart").classList.toggle("hidden", running);
+    $("#btnWeb").classList.toggle("hidden", !running);
+    $("#btnLock").classList.toggle("hidden", !running || locked);
+    $("#btnUnlock").classList.toggle("hidden", !running || !locked);
+    $("#btnStop").classList.toggle("hidden", !running);
     renderUrls();
     $("#statUptime").textContent = running ? formatDuration(snap.stats.uptime_secs) : "—";
     $("#statUpload").textContent = formatSize(snap.stats.upload_bytes || 0);
@@ -339,6 +347,9 @@ async function saveSettings(event) {
     fillSettings();
   } catch (err) {
     toast(errText(err));
+    await refreshSnapshot({ silent: true });
+    settingsDirty = false;
+    fillSettings();
   } finally {
     button.disabled = false;
     button.textContent = "保存设置";
@@ -725,11 +736,17 @@ function initTheme() {
   const saved = localStorage.getItem("nb_theme");
   const preferDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
   const theme = saved === "light" || saved === "dark" ? saved : (preferDark ? "dark" : "light");
+  const syncIcon = (t) => {
+    const use = $("#themeIcon");
+    if (use) use.setAttribute("href", t === "dark" ? "#i-sun" : "#i-moon");
+  };
   document.documentElement.dataset.theme = theme;
+  syncIcon(theme);
   $("#themeToggle").addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     localStorage.setItem("nb_theme", next);
+    syncIcon(next);
   });
 }
 
@@ -753,7 +770,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.2.3",
+  version: "1.2.4",
   recycle: [
     { name: "旧报告_20261120_101500", orig: "资料/旧报告.docx", deleted_ts: Date.now() / 1000 - 3600, size: 52840, is_dir: false, days_left: 29 },
     { name: "临时目录_20261119_182000", orig: "临时目录", deleted_ts: Date.now() / 1000 - 90000, size: 0, is_dir: true, days_left: 27 },
@@ -865,10 +882,12 @@ const initialPage = location.hash.replace(/^#/, "");
 setPage(PAGE_TITLES[initialPage] ? initialPage : "overview");
 refreshSnapshot();
 setInterval(() => {
-  if (document.visibilityState === "visible") refreshSnapshot({ silent: true });
-}, 1200);
+  if (currentPage === "overview" && document.visibilityState === "visible") {
+    refreshSnapshot({ silent: true });
+  }
+}, 2000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refreshSnapshot({ silent: true });
+  if (!document.hidden && currentPage === "overview") refreshSnapshot({ silent: true });
 });
 window.addEventListener("hashchange", () => {
   const page = location.hash.replace(/^#/, "");
