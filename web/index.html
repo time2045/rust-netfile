@@ -39,6 +39,8 @@
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
   <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19Z"/><path d="M12 9v5m0 3h.01"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M5 10v10h14V10"/></symbol>
 </svg>
 
@@ -49,7 +51,7 @@
         <div class="brand-logo">NB</div>
         <div class="brand-text">
           <strong>NB 文件管理器</strong>
-          <span id="appVersion">v1.2.2</span>
+          <span id="appVersion">v1.2.3</span>
         </div>
       </a>
       <div class="topbar-actions">
@@ -73,23 +75,27 @@
       </div>
 
       <div class="toolbar">
-        <div class="toolbar-left">
-          <button class="btn" id="btnUploadFiles"><svg class="icon"><use href="#i-upload"/></svg>上传文件</button>
-          <button class="btn btn-secondary" id="btnUploadFolder"><svg class="icon"><use href="#i-folder-plus"/></svg>上传文件夹</button>
-          <button class="btn btn-secondary" id="btnNewFolder"><svg class="icon"><use href="#i-folder-plus"/></svg>新建文件夹</button>
+        <div class="toolbar-left" id="normalActions">
+          <div class="split-btn" id="uploadSplit">
+            <button class="btn split-main" id="btnUploadFiles" type="button"><svg class="icon"><use href="#i-upload"/></svg>上传</button>
+            <button class="btn split-caret" id="btnUploadMenu" type="button" title="更多上传选项" aria-label="更多上传选项"><svg class="icon"><use href="#i-chevron-down"/></svg></button>
+          </div>
+          <button class="btn btn-secondary" id="btnNewFolder" type="button"><svg class="icon"><use href="#i-folder-plus"/></svg>新建文件夹</button>
+        </div>
+        <div class="toolbar-left batch-bar hidden" id="batchBar">
           <span class="selection-info" id="selectionInfo"></span>
-          <button class="btn btn-secondary hidden" id="btnBatchDownload"><svg class="icon"><use href="#i-download"/></svg>批量下载</button>
-          <button class="btn btn-secondary hidden" id="btnBatchCopy"><svg class="icon"><use href="#i-copy"/></svg>批量复制</button>
-          <button class="btn btn-secondary hidden" id="btnBatchMove"><svg class="icon"><use href="#i-move"/></svg>批量移动</button>
-          <button class="btn btn-danger hidden" id="btnBatchDelete"><svg class="icon"><use href="#i-trash"/></svg>批量删除</button>
+          <button class="btn btn-ghost btn-sm" id="btnBatchDownload" type="button"><svg class="icon"><use href="#i-download"/></svg>下载</button>
+          <button class="btn btn-ghost btn-sm" id="btnBatchCopy" type="button"><svg class="icon"><use href="#i-copy"/></svg>复制</button>
+          <button class="btn btn-ghost btn-sm" id="btnBatchMove" type="button"><svg class="icon"><use href="#i-move"/></svg>移动</button>
+          <button class="btn btn-ghost-danger btn-sm" id="btnBatchDelete" type="button"><svg class="icon"><use href="#i-trash"/></svg>删除</button>
+          <button class="btn btn-ghost btn-sm" id="btnClearSelection" type="button">取消</button>
         </div>
         <div class="toolbar-right">
           <form class="search-box" id="searchForm">
-            <svg class="icon"><use href="#i-search"/></svg>
+            <button class="search-submit" type="submit" title="搜索"><svg class="icon"><use href="#i-search"/></svg></button>
             <input type="search" id="searchInput" placeholder="搜索当前目录及子目录" autocomplete="off">
-            <button class="btn btn-secondary" type="submit">搜索</button>
           </form>
-          <button class="icon-btn" id="btnRefresh" title="刷新当前目录"><svg class="icon"><use href="#i-refresh"/></svg></button>
+          <button class="icon-btn" id="btnRefresh" type="button" title="刷新当前目录"><svg class="icon"><use href="#i-refresh"/></svg></button>
         </div>
         <input type="file" id="fileInput" multiple hidden>
         <input type="file" id="folderInput" webkitdirectory directory hidden>
@@ -166,6 +172,11 @@
 
 <div class="drop-overlay hidden" id="dropOverlay"><svg class="icon"><use href="#i-upload"/></svg><span>释放以上传文件或文件夹</span></div>
 <div class="toast-box" id="toastBox"></div>
+<div class="pop-menu hidden" id="uploadMenu" role="menu">
+  <button class="pop-item" type="button" id="menuUploadFiles"><svg class="icon"><use href="#i-upload"/></svg>上传文件</button>
+  <button class="pop-item" type="button" id="menuUploadFolder"><svg class="icon"><use href="#i-folder-plus"/></svg>上传文件夹</button>
+</div>
+<div class="pop-menu hidden" id="rowMenu" role="menu"></div>
 
 <div class="modal" id="mkdirModal">
   <div class="modal-box modal-sm">
