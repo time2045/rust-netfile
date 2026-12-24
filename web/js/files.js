@@ -277,6 +277,60 @@ async function extractZip(item) {
   }
 }
 
+function closeMenus() {
+  $("#uploadMenu")?.classList.add("hidden");
+  $("#rowMenu")?.classList.add("hidden");
+}
+
+function positionMenu(menu, x, y) {
+  menu.classList.remove("hidden");
+  const rect = menu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
+}
+
+function openRowMenu(item, x, y) {
+  closeMenus();
+  const menu = $("#rowMenu");
+  if (!menu) return;
+  menu.innerHTML = "";
+  const addItem = (label, iconName, onClick, danger = false) => {
+    const btn = el("button", "pop-item" + (danger ? " danger" : ""));
+    btn.type = "button";
+    btn.appendChild(icon(iconName));
+    btn.appendChild(el("span", "", label));
+    btn.addEventListener("click", () => {
+      closeMenus();
+      onClick();
+    });
+    menu.appendChild(btn);
+  };
+  if (!item.is_dir && previewable(item.name)) {
+    addItem("预览", "i-eye", () => openItemPreview(item));
+  }
+  if (item.is_dir) {
+    addItem("打包下载", "i-download", () => downloadFolder(item.rel_path));
+  } else {
+    const a = el("a", "pop-item");
+    a.href = downloadUrl(item.rel_path);
+    a.appendChild(icon("i-download"));
+    a.appendChild(el("span", "", "下载"));
+    a.addEventListener("click", closeMenus);
+    menu.appendChild(a);
+  }
+  if (!NB.read_only) {
+    menu.appendChild(el("div", "pop-sep"));
+    addItem("重命名", "i-edit", () => setRename(item.rel_path, item.name));
+    addItem("移动", "i-move", () => openMoveModal([item.rel_path], "move"));
+    addItem("复制", "i-copy", () => openMoveModal([item.rel_path], "copy"));
+    menu.appendChild(el("div", "pop-sep"));
+    addItem("删除", "i-trash", () => deletePaths([item.rel_path]), true);
+  }
+  positionMenu(menu, x, y);
+}
+
 function buildRow(item) {
   const tr = el("tr");
   tr.dataset.path = item.rel_path;
@@ -325,39 +379,45 @@ function buildRow(item) {
   const tdActions = el("td", "col-actions");
   const actions = el("div", "row-actions");
   if (item.is_dir) {
-    actions.appendChild(actionButton("打包下载", "i-download", "download-folder", item, "btn btn-sm"));
-  } else {
-    const dl = el("a", "btn btn-sm", "下载");
-    dl.href = downloadUrl(item.rel_path);
+    const dl = el("button", "row-icon-btn");
+    dl.type = "button";
+    dl.title = "打包下载";
+    dl.setAttribute("aria-label", "打包下载");
+    dl.appendChild(icon("i-download"));
+    dl.addEventListener("click", () => downloadFolder(item.rel_path));
     actions.appendChild(dl);
-    const view = el("button", "btn btn-secondary btn-sm", "预览");
-    view.type = "button";
-    view.disabled = !previewable(item.name);
-    view.addEventListener("click", () => openItemPreview(item));
-    actions.appendChild(view);
+  } else {
+    const dl = el("a", "row-icon-btn");
+    dl.href = downloadUrl(item.rel_path);
+    dl.title = "下载";
+    dl.setAttribute("aria-label", "下载");
+    dl.appendChild(icon("i-download"));
+    actions.appendChild(dl);
   }
-  if (!NB.read_only) {
-    actions.appendChild(actionButton("重命名", "i-edit", "rename", item, "btn btn-secondary btn-sm"));
-    actions.appendChild(actionButton("移动", "i-move", "move", item, "btn btn-secondary btn-sm"));
-    actions.appendChild(actionButton("复制", "i-copy", "copy", item, "btn btn-secondary btn-sm"));
-    actions.appendChild(actionButton("删除", "i-trash", "delete", item, "btn btn-danger btn-sm"));
+  const hasMore = !NB.read_only || (!item.is_dir && previewable(item.name));
+  if (hasMore) {
+    const more = el("button", "row-icon-btn");
+    more.type = "button";
+    more.title = "更多操作";
+    more.setAttribute("aria-label", "更多操作");
+    more.appendChild(icon("i-more"));
+    more.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const rect = more.getBoundingClientRect();
+      openRowMenu(item, rect.right - 152, rect.bottom + 4);
+    });
+    actions.appendChild(more);
   }
   tdActions.appendChild(actions);
   tr.appendChild(tdActions);
 
+  tr.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    openRowMenu(item, event.clientX, event.clientY);
+  });
+
   if (check.checked) tr.classList.add("selected");
   return tr;
-}
-
-function actionButton(text, iconName, act, item, className) {
-  const button = el("button", className);
-  button.type = "button";
-  button.dataset.act = act;
-  button.dataset.path = item.rel_path;
-  button.dataset.name = item.name;
-  if (iconName) button.appendChild(icon(iconName));
-  button.append(text);
-  return button;
 }
 
 function buildCard(item) {
@@ -414,9 +474,10 @@ function toggleSelection(path, selected) {
 function renderSelection() {
   const count = state.selection.size;
   $("#selectionInfo").textContent = count ? "已选 " + count + " 项" : "";
-  $("#btnBatchDownload").classList.toggle("hidden", count === 0);
+  $("#batchBar")?.classList.toggle("hidden", count === 0);
+  $("#normalActions")?.classList.toggle("hidden", count > 0 || !!NB.read_only);
   ["btnBatchCopy", "btnBatchMove", "btnBatchDelete"].forEach((id) => {
-    $("#" + id).classList.toggle("hidden", count === 0 || !!NB.read_only);
+    $("#" + id)?.classList.toggle("hidden", !!NB.read_only);
   });
   const scope = state.mode === "grid" ? "#gridView" : "#fileBody";
   const visible = $$(scope + " .item-check[data-path]");
@@ -808,17 +869,6 @@ async function submitMoveCopy() {
 }
 
 function bindTableEvents() {
-  $("#fileBody").addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-act]");
-    if (!button) return;
-    const item = { rel_path: button.dataset.path, name: button.dataset.name };
-    const act = button.dataset.act;
-    if (act === "rename") setRename(item.rel_path, item.name);
-    else if (act === "move") openMoveModal([item.rel_path], "move");
-    else if (act === "copy") openMoveModal([item.rel_path], "copy");
-    else if (act === "delete") deletePaths([item.rel_path]);
-    else if (act === "download-folder") downloadFolder(item.rel_path);
-  });
   const handleCheckAll = (checked) => {
     state.selection.clear();
     const scope = state.mode === "grid" ? "#gridView" : "#fileBody";
@@ -842,8 +892,30 @@ function bindTableEvents() {
 }
 
 function bindToolbar() {
-  $("#btnUploadFiles").addEventListener("click", () => $("#fileInput").click());
-  $("#btnUploadFolder").addEventListener("click", () => $("#folderInput").click());
+  $("#btnUploadFiles")?.addEventListener("click", () => $("#fileInput").click());
+  $("#btnUploadMenu")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const menu = $("#uploadMenu");
+    if (!menu) return;
+    if (!menu.classList.contains("hidden")) { closeMenus(); return; }
+    closeMenus();
+    const rect = $("#uploadSplit").getBoundingClientRect();
+    positionMenu(menu, rect.left, rect.bottom + 6);
+  });
+  $("#menuUploadFiles")?.addEventListener("click", () => { closeMenus(); $("#fileInput").click(); });
+  $("#menuUploadFolder")?.addEventListener("click", () => { closeMenus(); $("#folderInput").click(); });
+  $("#btnClearSelection")?.addEventListener("click", () => {
+    state.selection.clear();
+    renderSelection();
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".pop-menu")) closeMenus();
+  });
+  window.addEventListener("scroll", closeMenus, true);
+  window.addEventListener("resize", closeMenus);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeMenus();
+  });
   $("#btnNewFolder").addEventListener("click", () => {
     $("#newFolderName").value = "";
     openModal("mkdirModal");
@@ -866,11 +938,16 @@ function bindToolbar() {
     event.target.value = "";
   });
   $("#btnRefresh").addEventListener("click", () => loadFiles());
+  const runSearch = () => {
+    const q = $("#searchInput").value.trim();
+    if (q !== state.q) navigate(urlForListing({ q, page: 1 }));
+  };
   $("#searchForm").addEventListener("submit", (event) => {
     event.preventDefault();
     const q = $("#searchInput").value.trim();
     navigate(urlForListing({ q, page: 1 }));
   });
+  $("#searchInput").addEventListener("input", debounce(runSearch, 350));
   $("#btnClearSearch").addEventListener("click", clearSearch);
   $("#btnBatchDownload").addEventListener("click", () => downloadMany(selectedPaths()));
   $("#btnBatchDelete").addEventListener("click", () => deletePaths(selectedPaths()));
@@ -899,9 +976,7 @@ function bindToolbar() {
 
 export function initFiles() {
   if (NB.read_only) {
-    ["btnUploadFiles", "btnUploadFolder", "btnNewFolder"].forEach((id) => {
-      $("#" + id)?.classList.add("hidden");
-    });
+    $("#normalActions")?.classList.add("hidden");
   }
   bindTableEvents();
   bindToolbar();
