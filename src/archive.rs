@@ -343,6 +343,14 @@ pub fn extract_zip(zip_path: &Path, dest_dir: &Path, task: &Task) -> Result<(u64
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("读取压缩包条目失败：{e}"))?;
+        // 跳过 Unix 符号链接条目，与打包策略保持一致
+        if entry
+            .unix_mode()
+            .map(|m| (m & 0o170000) == 0o120000)
+            .unwrap_or(false)
+        {
+            continue;
+        }
         let Some(rel) = sanitize_zip_entry(entry.name()) else {
             continue;
         };

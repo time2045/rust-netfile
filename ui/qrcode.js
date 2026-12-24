@@ -148,7 +148,8 @@ function encodeMatrix(text) {
     reserved[size - 1 - i][8] = 1;
   }
 
-  // Place data bits with mask 0: (r + c) % 2 === 0
+  // Place raw unmasked data bits first
+  const rawMat = mat.map((row) => Int8Array.from(row));
   let bitIdx = 0;
   let upward = true;
   for (let col = size - 1; col > 0; col -= 2) {
@@ -163,27 +164,80 @@ function encodeMatrix(text) {
           bit = (codewords[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1;
           bitIdx++;
         }
-        if (((r + c) & 1) === 0) bit ^= 1;
-        mat[r][c] = bit;
+        rawMat[r][c] = bit;
       }
     }
     upward = !upward;
   }
 
-  // Format info for EC Level L (01) + Mask 0 (000) -> 0x77c4
-  const format = 0x77c4;
-  for (let i = 0; i < 15; i++) {
-    const bit = (format >>> i) & 1;
-    if (i < 6) mat[i][8] = bit;
-    else if (i < 8) mat[i + 1][8] = bit;
-    else mat[size - 15 + i][8] = bit;
+  // ISO/IEC 18004 EC Level L format info for masks 0..7
+  const FORMAT_L = [0x77c4, 0x72f3, 0x7daa, 0x789d, 0x662f, 0x6318, 0x6c41, 0x6976];
+  const maskFn = (m, r, c) => {
+    switch (m) {
+      case 0: return ((r + c) & 1) === 0;
+      case 1: return (r & 1) === 0;
+      case 2: return c % 3 === 0;
+      case 3: return (r + c) % 3 === 0;
+      case 4: return (((r >>> 1) + Math.floor(c / 3)) & 1) === 0;
+      case 5: return ((r * c) & 1) + ((r * c) % 3) === 0;
+      case 6: return ((((r * c) & 1) + ((r * c) % 3)) & 1) === 0;
+      default: return ((((r + c) & 1) + ((r * c) % 3)) & 1) === 0;
+    }
+  };
+  const penalty = (m) => {
+    let score = 0;
+    let dark = 0;
+    for (let r = 0; r < size; r++) {
+      let runR = 1;
+      let runC = 1;
+      for (let c = 0; c < size; c++) {
+        if (m[r][c]) dark++;
+        if (c > 0) {
+          if (m[r][c] === m[r][c - 1]) runR++;
+          else { if (runR >= 5) score += runR - 2; runR = 1; }
+          if (m[c][r] === m[c - 1][r]) runC++;
+          else { if (runC >= 5) score += runC - 2; runC = 1; }
+        }
+        if (r > 0 && c > 0) {
+          const v = m[r][c];
+          if (v === m[r - 1][c] && v === m[r][c - 1] && v === m[r - 1][c - 1]) score += 3;
+        }
+      }
+      if (runR >= 5) score += runR - 2;
+      if (runC >= 5) score += runC - 2;
+    }
+    score += Math.floor(Math.abs((dark * 100) / (size * size) - 50) / 5) * 10;
+    return score;
+  };
 
-    if (i < 8) mat[8][size - 1 - i] = bit;
-    else if (i < 9) mat[8][15 - i] = bit;
-    else mat[8][14 - i] = bit;
+  let bestMat = null;
+  let bestScore = Infinity;
+  for (let mask = 0; mask < 8; mask++) {
+    const cand = rawMat.map((row) => Int8Array.from(row));
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (!reserved[r][c] && maskFn(mask, r, c)) cand[r][c] ^= 1;
+      }
+    }
+    const format = FORMAT_L[mask];
+    for (let i = 0; i < 15; i++) {
+      const bit = (format >>> i) & 1;
+      if (i < 6) cand[i][8] = bit;
+      else if (i < 8) cand[i + 1][8] = bit;
+      else cand[size - 15 + i][8] = bit;
+
+      if (i < 8) cand[8][size - 1 - i] = bit;
+      else if (i < 9) cand[8][15 - i] = bit;
+      else cand[8][14 - i] = bit;
+    }
+    const s = penalty(cand);
+    if (s < bestScore) {
+      bestScore = s;
+      bestMat = cand;
+    }
   }
 
-  return mat;
+  return bestMat;
 }
 
 export function createQrSvg(text, px = 200) {
