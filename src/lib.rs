@@ -11,6 +11,7 @@ pub mod notes;
 pub mod paths;
 pub mod recycle;
 pub mod server;
+pub mod shares;
 pub mod state;
 pub mod tasks;
 pub mod uploads;

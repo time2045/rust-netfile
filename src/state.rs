@@ -3,6 +3,7 @@ use crate::config::{self, AppConfig};
 use crate::logging::LogStore;
 use crate::notes::NoteStore;
 use crate::paths::DirSizeCache;
+use crate::shares::ShareStore;
 use crate::tasks::TaskManager;
 use crate::uploads::UploadManager;
 use fs2::FileExt;
@@ -14,12 +15,26 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+struct ClientRecord {
+    last_seen: Instant,
+    last_path: String,
+    requests: u64,
+}
+
+#[derive(Serialize)]
+pub struct ClientView {
+    pub ip: String,
+    pub idle_secs: u64,
+    pub last_path: String,
+    pub requests: u64,
+}
+
 pub struct Stats {
     started: Mutex<Option<Instant>>,
     upload_bytes: AtomicU64,
     download_bytes: AtomicU64,
     active: AtomicI64,
-    clients: Mutex<std::collections::HashMap<String, Instant>>,
+    clients: Mutex<std::collections::HashMap<String, ClientRecord>>,
 }
 
 #[derive(Serialize)]
@@ -29,6 +44,7 @@ pub struct StatsView {
     pub download_bytes: u64,
     pub online_clients: usize,
     pub active_requests: i64,
+    pub clients: Vec<ClientView>,
 }
 
 impl Stats {
@@ -84,16 +100,25 @@ impl Stats {
             });
     }
 
-    pub fn touch_client(&self, ip: &str) {
+    pub fn touch_client(&self, ip: &str, path: &str) {
         let now = Instant::now();
         if let Ok(mut guard) = self.clients.lock() {
             if guard.len() > 5000 {
-                guard.retain(|_, t| now.duration_since(*t) < Duration::from_secs(30));
+                guard.retain(|_, c| now.duration_since(c.last_seen) < Duration::from_secs(60));
                 if guard.len() > 5000 {
                     guard.clear();
                 }
             }
-            guard.insert(ip.to_string(), now);
+            let entry = guard.entry(ip.to_string()).or_insert_with(|| ClientRecord {
+                last_seen: now,
+                last_path: String::new(),
+                requests: 0,
+            });
+            entry.last_seen = now;
+            entry.requests = entry.requests.saturating_add(1);
+            if !path.is_empty() && path != "/api/ping" && !path.starts_with("/static/") {
+                entry.last_path = path.chars().take(120).collect();
+            }
         }
     }
 
@@ -102,8 +127,28 @@ impl Stats {
         let Ok(mut guard) = self.clients.lock() else {
             return 0;
         };
-        guard.retain(|_, t| now.duration_since(*t) < Duration::from_secs(30));
+        guard.retain(|_, c| now.duration_since(c.last_seen) < Duration::from_secs(60));
         guard.len()
+    }
+
+    pub fn online_clients_list(&self) -> Vec<ClientView> {
+        let now = Instant::now();
+        let Ok(mut guard) = self.clients.lock() else {
+            return Vec::new();
+        };
+        guard.retain(|_, c| now.duration_since(c.last_seen) < Duration::from_secs(60));
+        let mut list: Vec<ClientView> = guard
+            .iter()
+            .map(|(ip, c)| ClientView {
+                ip: ip.clone(),
+                idle_secs: now.duration_since(c.last_seen).as_secs(),
+                last_path: c.last_path.clone(),
+                requests: c.requests,
+            })
+            .collect();
+        list.sort_by_key(|c| c.idle_secs);
+        list.truncate(50);
+        list
     }
 
     pub fn view(&self) -> StatsView {
@@ -114,11 +159,13 @@ impl Stats {
             .and_then(|g| *g)
             .map(|t| t.elapsed().as_secs())
             .unwrap_or(0);
+        let clients = self.online_clients_list();
         StatsView {
             uptime_secs: uptime,
             upload_bytes: self.upload_bytes.load(Ordering::Relaxed),
             download_bytes: self.download_bytes.load(Ordering::Relaxed),
-            online_clients: self.online_clients(),
+            online_clients: clients.len(),
+            clients,
             active_requests: self.active.load(Ordering::Relaxed),
         }
     }
@@ -147,6 +194,7 @@ pub struct AppState {
     pub tasks: TaskManager,
     pub uploads: UploadManager,
     pub notes: NoteStore,
+    pub shares: ShareStore,
     pub recycle_lock: Mutex<()>,
     pub server: tokio::sync::Mutex<ServerControl>,
     pub running: AtomicBool,
@@ -168,6 +216,9 @@ pub struct Snapshot {
     pub root_dir: String,
     pub data_dir: String,
     pub has_password: bool,
+    pub has_guest_password: bool,
+    pub guest_subpath: String,
+    pub active_shares: usize,
     pub auto_start: bool,
     pub read_only: bool,
     pub upload_limit_mb: u64,
@@ -213,6 +264,7 @@ impl AppState {
         let canonical_root =
             std::fs::canonicalize(&cfg.root_dir).unwrap_or_else(|_| PathBuf::from(&cfg.root_dir));
         let notes = NoteStore::new(&data_dir);
+        let shares = ShareStore::new(&data_dir);
         Arc::new(Self {
             data_dir,
             config: RwLock::new(cfg),
@@ -225,6 +277,7 @@ impl AppState {
             tasks: TaskManager::new(),
             uploads: UploadManager::new(),
             notes,
+            shares,
             recycle_lock: Mutex::new(()),
             server: tokio::sync::Mutex::new(ServerControl {
                 running: false,
@@ -255,6 +308,23 @@ impl AppState {
             .read()
             .map(|g| g.clone())
             .unwrap_or_else(|p| p.into_inner().clone())
+    }
+
+    pub fn effective_root(&self, is_guest: bool) -> Result<PathBuf, crate::error::ApiError> {
+        let base = self.root();
+        if !is_guest {
+            return Ok(base);
+        }
+        let sub = self.cfg().guest_subpath;
+        if sub.is_empty() {
+            return Ok(base);
+        }
+        let target = crate::paths::resolve_existing(&base, &sub)
+            .map_err(|_| crate::error::ApiError::not_found("访客限定目录不存在，请联系管理员检查配置"))?;
+        if !target.is_dir() {
+            return Err(crate::error::ApiError::bad("访客限定路径不是文件夹"));
+        }
+        Ok(target)
     }
 
     fn refresh_root(&self, cfg: &AppConfig) {
@@ -385,6 +455,9 @@ impl AppState {
             root_dir: cfg.root_dir.clone(),
             data_dir: self.data_dir.to_string_lossy().to_string(),
             has_password: cfg.has_password(),
+            has_guest_password: cfg.has_guest_password(),
+            guest_subpath: cfg.guest_subpath.clone(),
+            active_shares: self.shares.active_count(),
             auto_start: cfg.auto_start,
             read_only: cfg.read_only,
             upload_limit_mb: cfg.upload_limit_mb,
@@ -594,6 +667,7 @@ impl AppState {
         let removed_tasks = self.tasks.remove_finished();
         let purged_recycle = crate::recycle::purge_expired(self);
         let purged_staging = crate::uploads::purge_staging(&self.root());
+        let purged_shares = self.shares.purge_expired();
         let mut removed_tmp = 0;
         if let Ok(entries) = std::fs::read_dir(self.tmp_dir()) {
             for entry in entries.flatten() {
@@ -604,9 +678,9 @@ impl AppState {
                 }
             }
         }
-        if removed_tasks as u64 + purged_recycle + purged_staging + removed_tmp > 0 {
+        if removed_tasks as u64 + purged_recycle + purged_staging + purged_shares + removed_tmp > 0 {
             self.log.line(&format!(
-                "启动清理：临时任务 {removed_tasks}，回收站超期 {purged_recycle}，上传分片 {purged_staging}，临时文件 {removed_tmp}"
+                "启动清理：临时任务 {removed_tasks}，回收站超期 {purged_recycle}，上传分片 {purged_staging}，过期分享 {purged_shares}，临时文件 {removed_tmp}"
             ));
         }
     }
@@ -615,6 +689,7 @@ impl AppState {
         let tasks = self.tasks.sweep(Duration::from_secs(1800));
         let recycle = crate::recycle::purge_expired(self);
         let staging = crate::uploads::purge_staging(&self.root());
+        let shares = self.shares.purge_expired();
         let mut tmp = 0;
         if let Ok(entries) = std::fs::read_dir(self.tmp_dir()) {
             let now = std::time::SystemTime::now();
@@ -634,9 +709,9 @@ impl AppState {
                 }
             }
         }
-        if tasks as u64 + recycle + staging + tmp > 0 {
+        if tasks as u64 + recycle + staging + shares + tmp > 0 {
             self.log.line(&format!(
-                "定期清理：过期任务 {tasks}，回收站 {recycle}，上传分片 {staging}，临时文件 {tmp}"
+                "定期清理：过期任务 {tasks}，回收站 {recycle}，上传分片 {staging}，过期分享 {shares}，临时文件 {tmp}"
             ));
         }
     }

@@ -1,13 +1,21 @@
+use crate::archive::{build_zip, unique_top_names, ZipSpec};
+use crate::auth::SessionRole;
 use crate::error::{ApiError, ApiResult};
 use crate::fsops;
-use crate::paths::{join_rel, resolve_existing, resolve_for_create, same_file, validate_name};
+use crate::paths::{
+    auto_rename, format_size, format_time, join_rel, resolve_existing, resolve_for_create,
+    same_file, validate_name,
+};
 use crate::recycle;
 use crate::server::{get_str, get_str_opt, json_value, shared};
 use crate::state::SharedState;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Extension, Query, State};
 use axum::Json;
+use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 fn name_of(path: &Path) -> String {
@@ -168,7 +176,7 @@ fn collect_targets(
 pub async fn move_many(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
     let state = shared(state);
     let data = json_value(&body)?;
-    let dest_rel = get_str(&data, "dest_dir")?;
+    let dest_rel = get_str_opt(&data, "dest_dir").unwrap_or_default();
     let srcs: Vec<String> = data
         .get("srcs")
         .and_then(|v| v.as_array())
@@ -320,7 +328,7 @@ fn remove_partial(path: &Path) {
 pub async fn copy_many(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
     let state = shared(state);
     let data = json_value(&body)?;
-    let dest_rel = get_str(&data, "dest_dir")?;
+    let dest_rel = get_str_opt(&data, "dest_dir").unwrap_or_default();
     let srcs: Vec<String> = data
         .get("srcs")
         .and_then(|v| v.as_array())
@@ -505,4 +513,256 @@ pub async fn check_conflicts(state: State<SharedState>, body: Bytes) -> ApiResul
     .await
     .map_err(|e| ApiError::internal(format!("检查同名冲突失败：{e}")))??;
     Ok(Json(json!({ "success": true, "conflicts": conflicts })))
+}
+
+pub async fn mkfile(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
+    const MAX_NEW_BYTES: usize = 1024 * 1024;
+    let state = shared(state);
+    let data = json_value(&body)?;
+    let current = get_str_opt(&data, "current_path").unwrap_or_default();
+    let name = get_str(&data, "name")?;
+    let name = name.trim();
+    validate_name(name).map_err(ApiError::bad)?;
+    let content = get_str_opt(&data, "content").unwrap_or_default();
+    if content.len() > MAX_NEW_BYTES {
+        return Err(ApiError::too_large("新建文件内容不能超过 1 MB"));
+    }
+    let root = state.root();
+    let rel_target = join_rel(&current, name);
+    let target = resolve_for_create(&root, &rel_target)?;
+    if target == root {
+        return Err(ApiError::bad("不允许在共享根目录创建文件"));
+    }
+    let target2 = target.clone();
+    let bytes = content.into_bytes();
+    let len = bytes.len();
+    tokio::task::spawn_blocking(move || -> ApiResult<()> {
+        if target2.exists() {
+            return Err(ApiError::bad("目标位置已存在同名项目"));
+        }
+        if let Some(parent) = target2.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| ApiError::internal(format!("创建目录失败：{e}")))?;
+        }
+        std::fs::write(&target2, &bytes)
+            .map_err(|e| ApiError::internal(format!("创建文件失败：{e}")))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("创建文件失败：{e}")))??;
+    state.dir_sizes.invalidate_ancestors(&root, &target);
+    state
+        .log
+        .line(&format!("新建文件：{rel_target}（{len} 字节）"));
+    Ok(Json(json!({
+        "success": true,
+        "rel_path": crate::paths::rel_string(&root, &target),
+        "name": name,
+    })))
+}
+
+#[derive(Deserialize, Default)]
+pub struct StatQuery {
+    path: Option<String>,
+    hash: Option<String>,
+}
+
+pub async fn stat(
+    state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
+    Query(query): Query<StatQuery>,
+) -> ApiResult<Json<Value>> {
+    const MAX_HASH_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+    let state = shared(state);
+    let rel = query
+        .path
+        .unwrap_or_default()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string();
+    let want_hash = matches!(query.hash.as_deref(), Some("1") | Some("true"));
+    let root = state.effective_root(role.is_guest())?;
+    let path = resolve_existing(&root, &rel)?;
+    let meta = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| ApiError::not_found("目标不存在"))?;
+    let is_dir = meta.is_dir();
+    let name = if path == root {
+        "根目录".to_string()
+    } else {
+        name_of(&path)
+    };
+    let mtime = meta.modified().map(format_time).unwrap_or_default();
+    let mime = if is_dir {
+        "inode/directory".to_string()
+    } else {
+        mime_guess::from_path(&path)
+            .first_or_octet_stream()
+            .essence_str()
+            .to_string()
+    };
+
+    if is_dir {
+        let state2 = state.clone();
+        let path2 = path.clone();
+        let (file_count, total_size) =
+            tokio::task::spawn_blocking(move || state2.dir_sizes.get(&path2))
+                .await
+                .unwrap_or((0, 0));
+        return Ok(Json(json!({
+            "success": true,
+            "name": name,
+            "rel_path": rel,
+            "is_dir": true,
+            "size_bytes": total_size,
+            "size": format_size(total_size),
+            "dir_files": file_count,
+            "mtime": mtime,
+            "mime": mime,
+            "sha256": Value::Null,
+        })));
+    }
+
+    let size_bytes = meta.len();
+    let sha256 = if want_hash {
+        if size_bytes > MAX_HASH_BYTES {
+            return Err(ApiError::too_large("文件超过 2 GB，暂不支持在线计算哈希"));
+        }
+        let path2 = path.clone();
+        let digest = tokio::task::spawn_blocking(move || -> Result<String, String> {
+            let mut file =
+                std::fs::File::open(&path2).map_err(|e| format!("无法打开文件：{e}"))?;
+            let mut hasher = Sha256::new();
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                let n = file
+                    .read(&mut buf)
+                    .map_err(|e| format!("读取文件失败：{e}"))?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+            let sum = hasher.finalize();
+            let mut hex = String::with_capacity(64);
+            for b in sum {
+                use std::fmt::Write;
+                let _ = write!(hex, "{b:02x}");
+            }
+            Ok(hex)
+        })
+        .await
+        .map_err(|e| ApiError::internal(format!("计算哈希失败：{e}")))?
+        .map_err(ApiError::internal)?;
+        Some(digest)
+    } else {
+        None
+    };
+
+    Ok(Json(json!({
+        "success": true,
+        "name": name,
+        "rel_path": rel,
+        "is_dir": false,
+        "size_bytes": size_bytes,
+        "size": format_size(size_bytes),
+        "dir_files": Value::Null,
+        "mtime": mtime,
+        "mime": mime,
+        "sha256": sha256,
+    })))
+}
+
+pub async fn zip_create(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
+    let state = shared(state);
+    let data = json_value(&body)?;
+    let current = get_str_opt(&data, "current_path").unwrap_or_default();
+    let paths: Vec<String> = data
+        .get("paths")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return Err(ApiError::bad("未选择任何项目"));
+    }
+    let root = state.root();
+    let dest_dir = resolve_existing(&root, &current)?;
+    if !dest_dir.is_dir() {
+        return Err(ApiError::bad("当前目录不存在"));
+    }
+    let mut sources = Vec::new();
+    for rel in &paths {
+        let p = resolve_existing(&root, rel)?;
+        ensure_not_root(&root, &p)?;
+        sources.push(p);
+    }
+    let raw_name = get_str_opt(&data, "name")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if sources.len() == 1 {
+                format!("{}.zip", name_of(&sources[0]))
+            } else {
+                format!(
+                    "压缩包_{}.zip",
+                    chrono::Local::now().format("%Y%m%d_%H%M%S")
+                )
+            }
+        });
+    let final_name = if raw_name.to_ascii_lowercase().ends_with(".zip") {
+        raw_name
+    } else {
+        format!("{raw_name}.zip")
+    };
+    validate_name(&final_name).map_err(ApiError::bad)?;
+    let target = auto_rename(&dest_dir.join(&final_name));
+    let target_name = name_of(&target);
+    let named = unique_top_names(&sources);
+    let specs: Vec<ZipSpec> = named
+        .into_iter()
+        .map(|(path, prefix)| ZipSpec { path, prefix })
+        .collect();
+    let Some(task) = state
+        .tasks
+        .try_create_heavy("zip", format!("正在压缩为 {target_name} ..."))
+    else {
+        return Err(ApiError::too_many("当前后台任务过多，请稍后重试"));
+    };
+    let task_id = task.id.clone();
+    let task_t = task.clone();
+    let state_t = state.clone();
+    let root_t = root.clone();
+    let target_name_t = target_name.clone();
+    let tmp_zip = target.with_file_name(format!(".nb_zip_{}.tmp", task_t.id));
+    tokio::task::spawn_blocking(move || {
+        let compress = state_t.cfg().zip_compress;
+        match build_zip(&specs, &tmp_zip, compress, &task_t) {
+            Ok(size) => {
+                if let Err(err) = std::fs::rename(&tmp_zip, &target) {
+                    let _ = std::fs::remove_file(&tmp_zip);
+                    task_t.finish_failed(format!("保存压缩包失败：{err}"));
+                    return;
+                }
+                state_t.dir_sizes.invalidate_ancestors(&root_t, &target);
+                state_t.log.line(&format!(
+                    "在线压缩完成：{target_name_t}（{}）",
+                    format_size(size)
+                ));
+                task_t.finish_done(format!("已压缩为 {target_name_t}"), None);
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_zip);
+                if task_t.is_cancelled() {
+                    task_t.finish_cancelled("压缩已取消");
+                } else {
+                    task_t.finish_failed(format!("压缩失败：{err}"));
+                }
+            }
+        }
+    });
+    Ok(Json(json!({ "success": true, "task_id": task_id, "name": target_name })))
 }

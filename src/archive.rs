@@ -387,6 +387,66 @@ pub fn extract_zip(zip_path: &Path, dest_dir: &Path, task: &Task) -> Result<(u64
     Ok((extracted_files, written_total))
 }
 
+/// 读取 ZIP 中单个文件条目的信息（清理后的文件名与解压后尺寸），用于不解压直接下载。
+pub fn inspect_zip_entry(zip_path: &Path, entry_name: &str) -> Result<(String, u64), String> {
+    if sanitize_zip_entry(entry_name).is_none() {
+        return Err("无效的压缩包条目路径".into());
+    }
+    let file = fs::File::open(zip_path).map_err(|e| format!("无法打开压缩包：{e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("无法解析压缩包：{e}"))?;
+    let entry = archive
+        .by_name(entry_name)
+        .map_err(|_| "压缩包中未找到指定条目".to_string())?;
+    if entry.is_dir() {
+        return Err("不能直接下载压缩包内的目录".into());
+    }
+    if entry
+        .unix_mode()
+        .map(|m| (m & 0o170000) == 0o120000)
+        .unwrap_or(false)
+    {
+        return Err("不支持下载压缩包内的符号链接".into());
+    }
+    let filename = entry_name
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("file")
+        .to_string();
+    Ok((filename, entry.size()))
+}
+
+/// 将 ZIP 中的单个条目流式写入同步 Writer。
+pub fn copy_zip_entry<W: Write>(
+    zip_path: &Path,
+    entry_name: &str,
+    mut writer: W,
+) -> Result<u64, String> {
+    let file = fs::File::open(zip_path).map_err(|e| format!("无法打开压缩包：{e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| format!("无法解析压缩包：{e}"))?;
+    let mut entry = archive
+        .by_name(entry_name)
+        .map_err(|_| "压缩包中未找到指定条目".to_string())?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = entry
+            .read(&mut buf)
+            .map_err(|e| format!("读取压缩数据失败：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        writer
+            .write_all(&buf[..n])
+            .map_err(|e| format!("写出数据失败：{e}"))?;
+        total = total.saturating_add(n as u64);
+    }
+    let _ = writer.flush();
+    Ok(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

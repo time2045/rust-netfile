@@ -1,5 +1,5 @@
 import {
-  NB, $, $$, api, closeModal, copyText, el, extensionOf, formatSize, icon, openModal, rootUrl,
+  NB, $, $$, api, closeModal, confirmDialog, copyText, el, extensionOf, formatSize, icon, openModal, rootUrl,
   showLockScreen, toast,
 } from "./core.js";
 
@@ -8,8 +8,9 @@ const VIDEO_EXTS = ["mp4", "webm", "ogv", "mov", "m4v"];
 const AUDIO_EXTS = ["mp3", "wav", "ogg", "m4a", "flac", "aac"];
 const TEXT_EXTS = [
   "txt", "md", "log", "json", "xml", "csv", "yml", "yaml", "toml", "ini", "conf", "cfg",
-  "rs", "go", "py", "js", "ts", "css", "html", "htm", "sh", "bat", "ps1", "sql",
-  "c", "cpp", "h", "java", "php", "vue",
+  "env", "properties", "rs", "go", "py", "js", "mjs", "cjs", "jsx", "ts", "tsx",
+  "css", "scss", "less", "html", "htm", "svg", "sh", "bat", "cmd", "ps1", "sql",
+  "c", "cpp", "h", "hpp", "java", "kt", "swift", "rb", "lua", "php", "vue",
 ];
 
 const ctx = {
@@ -17,6 +18,9 @@ const ctx = {
   gallery: [],
   galleryIndex: -1,
   editing: false,
+  dirty: false,
+  mdRaw: false,
+  truncated: false,
   originalText: "",
   onExtract: null,
   onSaved: null,
@@ -46,8 +50,12 @@ export function previewable(name) {
 
 function resetExtraControls() {
   ctx.editing = false;
+  ctx.dirty = false;
+  ctx.mdRaw = false;
+  ctx.truncated = false;
   $("#previewNav")?.classList.add("hidden");
   $("#previewOpenTab")?.classList.add("hidden");
+  $("#previewMdRaw")?.classList.add("hidden");
   $("#previewEdit")?.classList.add("hidden");
   $("#previewSave")?.classList.add("hidden");
   $("#previewCancelEdit")?.classList.add("hidden");
@@ -80,13 +88,18 @@ function stepGallery(delta) {
 function enterTextEdit() {
   if (!ctx.item || NB.read_only) return;
   ctx.editing = true;
+  ctx.dirty = false;
   const body = $("#previewBody");
   body.innerHTML = "";
   const area = el("textarea", "preview-editor");
   area.id = "previewEditor";
   area.value = ctx.originalText;
   area.spellcheck = false;
+  area.addEventListener("input", () => {
+    ctx.dirty = area.value !== ctx.originalText;
+  });
   body.appendChild(area);
+  $("#previewMdRaw")?.classList.add("hidden");
   $("#previewEdit").classList.add("hidden");
   $("#previewSave").classList.remove("hidden");
   $("#previewCancelEdit").classList.remove("hidden");
@@ -94,7 +107,7 @@ function enterTextEdit() {
 }
 
 function appendInline(parent, text) {
-  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  const tokenRe = /(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
   let last = 0;
   let match;
   while ((match = tokenRe.exec(text)) !== null) {
@@ -102,6 +115,10 @@ function appendInline(parent, text) {
     const tok = match[0];
     if (tok.startsWith("**") && tok.endsWith("**")) {
       parent.appendChild(el("strong", "", tok.slice(2, -2)));
+    } else if (tok.startsWith("*") && tok.endsWith("*")) {
+      parent.appendChild(el("em", "", tok.slice(1, -1)));
+    } else if (tok.startsWith("~~") && tok.endsWith("~~")) {
+      parent.appendChild(el("del", "", tok.slice(2, -2)));
     } else if (tok.startsWith("`") && tok.endsWith("`")) {
       parent.appendChild(el("code", "", tok.slice(1, -1)));
     } else if (tok.startsWith("[")) {
@@ -226,20 +243,41 @@ function renderMarkdown(text) {
 function renderTextContent(body, text) {
   body.innerHTML = "";
   const isMd = ctx.item && extensionOf(ctx.item.name) === "md";
-  if (isMd) {
+  const rawBtn = $("#previewMdRaw");
+  if (rawBtn) {
+    rawBtn.classList.toggle("hidden", !isMd);
+    rawBtn.textContent = ctx.mdRaw ? "渲染预览" : "源码";
+  }
+  if (isMd && !ctx.mdRaw) {
     body.appendChild(renderMarkdown(text));
   } else {
     body.appendChild(el("pre", "", text));
   }
+  if (ctx.truncated) {
+    body.appendChild(el("p", "preview-note", "文件超过 512 KB，仅预览前 512 KB（大文件不支持在线编辑）"));
+  }
+}
+
+async function cancelTextEdit() {
+  if (ctx.dirty) {
+    const choice = await confirmDialog({
+      title: "放弃修改",
+      message: "当前文本有未保存的修改，确定放弃吗？",
+      okText: "放弃修改",
+    });
+    if (choice !== "ok") return;
+  }
+  exitTextEdit(ctx.originalText);
 }
 
 function exitTextEdit(text) {
   ctx.editing = false;
+  ctx.dirty = false;
   const body = $("#previewBody");
   renderTextContent(body, text);
   $("#previewSave").classList.add("hidden");
   $("#previewCancelEdit").classList.add("hidden");
-  if (!NB.read_only) $("#previewEdit").classList.remove("hidden");
+  if (!NB.read_only && !ctx.truncated) $("#previewEdit").classList.remove("hidden");
 }
 
 async function saveTextEdit() {
@@ -338,10 +376,14 @@ export async function openPreview(item, { gallery = [], onExtract = null, onSave
           const row = el("div", "zip-row");
           const nameCell = el("span", "zip-name");
           nameCell.append(icon(entry.is_dir ? "i-folder" : "i-file"), el("span", "", entry.name));
-          row.append(
-            nameCell,
-            el("span", "zip-size", entry.is_dir ? "目录" : formatSize(entry.size)),
-          );
+          const right = el("span", "zip-row-right");
+          right.appendChild(el("span", "zip-size", entry.is_dir ? "目录" : formatSize(entry.size)));
+          if (!entry.is_dir) {
+            const dl = el("a", "zip-dl-link", "下载");
+            dl.href = rootUrl("/api/zip/entry?path=" + encodeURIComponent(item.rel_path) + "&entry=" + encodeURIComponent(entry.name));
+            right.appendChild(dl);
+          }
+          row.append(nameCell, right);
           wrap.appendChild(row);
         }
       }
@@ -350,6 +392,7 @@ export async function openPreview(item, { gallery = [], onExtract = null, onSave
         $("#previewExtract")?.classList.remove("hidden");
       }
     } catch (err) {
+      if (ctx.item?.rel_path !== item.rel_path) return;
       body.innerHTML = "";
       body.appendChild(el("div", "preview-placeholder", err.message || "无法读取压缩包"));
     }
@@ -374,15 +417,14 @@ export async function openPreview(item, { gallery = [], onExtract = null, onSave
       throw new Error(msg);
     }
     if (ctx.item?.rel_path !== item.rel_path) return;
-    const truncated = response.headers.get("x-preview-truncated") === "1";
+    ctx.truncated = response.headers.get("x-preview-truncated") === "1";
     ctx.originalText = text;
     renderTextContent(body, text);
-    if (truncated) {
-      body.appendChild(el("p", "preview-note", "文件超过 512 KB，仅预览前 512 KB（大文件不支持在线编辑）"));
-    } else if (!NB.read_only) {
+    if (!ctx.truncated && !NB.read_only) {
       $("#previewEdit")?.classList.remove("hidden");
     }
   } catch (err) {
+    if (ctx.item?.rel_path !== item.rel_path) return;
     body.innerHTML = "";
     body.appendChild(el("div", "preview-placeholder", err.message || "无法预览该文件"));
   }
@@ -392,9 +434,12 @@ function stopPreviewMedia() {
   const body = $("#previewBody");
   if (!body) return;
   ctx.editing = false;
+  ctx.dirty = false;
+  ctx.item = null;
   $$("audio, video", body).forEach((node) => {
     try { node.pause(); } catch (e) {}
     node.removeAttribute("src");
+    try { node.load(); } catch (e) {}
   });
   $$("iframe", body).forEach((node) => node.removeAttribute("src"));
 }
@@ -413,8 +458,13 @@ export function initPreviewCleanup() {
     if (await copyText(fullUrl)) toast("下载链接已复制", "success");
     else toast("复制失败，请手动复制");
   });
+  $("#previewMdRaw")?.addEventListener("click", () => {
+    if (!ctx.item || ctx.editing) return;
+    ctx.mdRaw = !ctx.mdRaw;
+    renderTextContent($("#previewBody"), ctx.originalText);
+  });
   $("#previewEdit")?.addEventListener("click", enterTextEdit);
-  $("#previewCancelEdit")?.addEventListener("click", () => exitTextEdit(ctx.originalText));
+  $("#previewCancelEdit")?.addEventListener("click", cancelTextEdit);
   $("#previewSave")?.addEventListener("click", saveTextEdit);
   $("#previewExtract")?.addEventListener("click", () => {
     const item = ctx.item;
@@ -430,7 +480,7 @@ export function initPreviewCleanup() {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        exitTextEdit(ctx.originalText);
+        cancelTextEdit();
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
@@ -443,15 +493,20 @@ export function initPreviewCleanup() {
     else if (event.key === "ArrowRight") stepGallery(1);
   }, true);
 
-  // 移动端图片左右滑动手势切换
+  // 移动端图片左右滑动手势切换（避免竖向滚动误触发）
   let touchX = 0;
+  let touchY = 0;
   const body = $("#previewBody");
   body?.addEventListener("touchstart", (event) => {
-    if (event.touches.length === 1) touchX = event.touches[0].clientX;
+    if (event.touches.length === 1) {
+      touchX = event.touches[0].clientX;
+      touchY = event.touches[0].clientY;
+    }
   }, { passive: true });
   body?.addEventListener("touchend", (event) => {
     if (ctx.editing || ctx.gallery.length <= 1 || !event.changedTouches.length) return;
     const dx = event.changedTouches[0].clientX - touchX;
-    if (Math.abs(dx) > 48) stepGallery(dx < 0 ? 1 : -1);
+    const dy = event.changedTouches[0].clientY - touchY;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) stepGallery(dx < 0 ? 1 : -1);
   }, { passive: true });
 }

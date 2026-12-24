@@ -1,9 +1,10 @@
+use crate::auth::SessionRole;
 use crate::error::{ApiError, ApiResult};
 use crate::paths::{
     format_size, format_time, is_link_like, is_system_dir, resolve_existing, system_time_secs,
 };
 use crate::state::{AppState, SharedState};
-use axum::extract::{Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -22,6 +23,7 @@ pub struct ListQuery {
     sort: Option<String>,
     order: Option<String>,
     q: Option<String>,
+    kind: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -158,8 +160,56 @@ fn collect_dir(root: &Path, base: &Path, base_rel: &str) -> Vec<ListItem> {
     items
 }
 
+fn matches_kind(item: &ListItem, kind: &str) -> bool {
+    if kind.is_empty() || kind == "all" {
+        return true;
+    }
+    if kind == "dir" {
+        return item.is_dir;
+    }
+    if item.is_dir {
+        return false;
+    }
+    let ext = item
+        .name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match kind {
+        "image" => matches!(
+            ext.as_str(),
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" | "tif" | "tiff" | "avif"
+        ),
+        "video" => matches!(
+            ext.as_str(),
+            "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" | "m4v" | "ogv"
+        ),
+        "audio" => matches!(
+            ext.as_str(),
+            "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "wma"
+        ),
+        "archive" => matches!(
+            ext.as_str(),
+            "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "iso"
+        ),
+        "doc" => matches!(
+            ext.as_str(),
+            "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" | "csv" | "rtf"
+        ),
+        "code" => matches!(
+            ext.as_str(),
+            "html" | "htm" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "rs" | "py" | "css"
+                | "scss" | "less" | "json" | "xml" | "yml" | "yaml" | "sh" | "bat" | "cmd" | "ps1"
+                | "c" | "cpp" | "h" | "hpp" | "java" | "kt" | "go" | "sql" | "toml" | "ini"
+                | "conf" | "cfg" | "env" | "log" | "php" | "vue" | "rb" | "lua" | "swift"
+        ),
+        _ => true,
+    }
+}
+
 pub async fn list(
     state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<ListResponse>> {
     let state = shared_state(&state);
@@ -180,7 +230,13 @@ pub async fn list(
     }
     .to_string();
     let search = query.q.clone().unwrap_or_default().trim().to_string();
-    let root = state.root();
+    let kind = query
+        .kind
+        .clone()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let root = state.effective_root(role.is_guest())?;
     let abs = resolve_existing(&root, &rel)?;
     if !abs.is_dir() {
         return Err(ApiError::bad("目标不是文件夹"));
@@ -189,6 +245,7 @@ pub async fn list(
     let sort_key = sort.clone();
     let reverse = order == "desc";
     let search_key = search.clone();
+    let kind_key = kind.clone();
     let root2 = root.clone();
     let abs2 = abs.clone();
     let state2 = state.clone();
@@ -199,6 +256,9 @@ pub async fn list(
         } else {
             collect_search(&root2, &abs2, &base_rel, &search_key)
         };
+        if !kind_key.is_empty() && kind_key != "all" {
+            items.retain(|item| matches_kind(item, &kind_key));
+        }
         if sort_key == "size" {
             for item in items.iter_mut().filter(|i| i.is_dir) {
                 let path = root2.join(&item.rel_path);
@@ -328,6 +388,7 @@ fn shared_state(state: &State<SharedState>) -> Arc<AppState> {
 #[derive(Deserialize, Default)]
 pub struct FolderQuery {
     exclude: Option<String>,
+    exclude_json: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -337,19 +398,94 @@ struct FolderItem {
     depth: usize,
 }
 
+fn parse_excludes(query: &FolderQuery) -> Vec<String> {
+    if let Some(raw_json) = query.exclude_json.as_deref() {
+        if let Ok(list) = serde_json::from_str::<Vec<String>>(raw_json) {
+            return list
+                .into_iter()
+                .map(|s| s.replace('\\', "/").trim().trim_matches('/').to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+    }
+    query
+        .exclude
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.replace('\\', "/").trim().trim_matches('/').to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn collect_folders_dfs(
+    dir: &Path,
+    rel_prefix: &str,
+    depth: usize,
+    excludes: &[String],
+    out: &mut Vec<FolderItem>,
+    truncated: &mut bool,
+) {
+    const MAX_FOLDER_DEPTH: usize = 64;
+    if depth >= MAX_FOLDER_DEPTH || *truncated {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut children: Vec<(String, String, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if is_system_dir(&name) {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() || file_type.is_symlink() {
+            continue;
+        }
+        let rel = if rel_prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel_prefix}/{name}")
+        };
+        let low = rel.to_lowercase();
+        if excludes
+            .iter()
+            .any(|ex| low == *ex || low.starts_with(&format!("{ex}/")))
+        {
+            continue;
+        }
+        children.push((name, rel, entry.path()));
+    }
+    children.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    for (name, rel, path) in children {
+        if out.len() >= FOLDER_LIMIT {
+            *truncated = true;
+            return;
+        }
+        let child_depth = depth + 1;
+        out.push(FolderItem {
+            path: rel.clone(),
+            name,
+            depth: child_depth,
+        });
+        collect_folders_dfs(&path, &rel, child_depth, excludes, out, truncated);
+        if *truncated {
+            return;
+        }
+    }
+}
+
 pub async fn folders(
     state: State<SharedState>,
+    Extension(role): Extension<SessionRole>,
     Query(query): Query<FolderQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let state = state.0.clone();
-    let root = state.root();
-    let excludes: Vec<String> = query
-        .exclude
-        .unwrap_or_default()
-        .split(',')
-        .map(|s| s.trim().trim_matches('/').to_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect();
+    let root = state.effective_root(role.is_guest())?;
+    let excludes = parse_excludes(&query);
     let root2 = root.clone();
     let result = tokio::task::spawn_blocking(move || -> (Vec<FolderItem>, bool) {
         let mut out = vec![FolderItem {
@@ -358,53 +494,7 @@ pub async fn folders(
             depth: 0,
         }];
         let mut truncated = false;
-        let mut stack: Vec<(PathBuf, String, usize)> = vec![(root2.clone(), String::new(), 0)];
-        while let Some((dir, rel_prefix, depth)) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut children: Vec<(String, PathBuf)> = Vec::new();
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if is_system_dir(&name) {
-                    continue;
-                }
-                let Ok(file_type) = entry.file_type() else {
-                    continue;
-                };
-                if !file_type.is_dir() || file_type.is_symlink() {
-                    continue;
-                }
-                let rel = if rel_prefix.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{rel_prefix}/{name}")
-                };
-                let low = rel.to_lowercase();
-                if excludes
-                    .iter()
-                    .any(|ex| low == *ex || low.starts_with(&format!("{ex}/")))
-                {
-                    continue;
-                }
-                children.push((rel, entry.path()));
-            }
-            children.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-            for (rel, path) in children.into_iter().rev() {
-                let name = rel.rsplit('/').next().unwrap_or_default().to_string();
-                let child_depth = depth + 1;
-                out.push(FolderItem {
-                    path: rel.clone(),
-                    name,
-                    depth: child_depth,
-                });
-                if out.len() >= FOLDER_LIMIT {
-                    truncated = true;
-                    return (out, truncated);
-                }
-                stack.push((path, rel, child_depth));
-            }
-        }
+        collect_folders_dfs(&root2, "", 0, &excludes, &mut out, &mut truncated);
         (out, truncated)
     })
     .await

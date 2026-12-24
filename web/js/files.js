@@ -1,6 +1,6 @@
 import {
-  NB, $, $$, api, closeModal, confirmDialog, debounce, el, fileIcon, icon, navigate, openModal,
-  rootUrl, sleep, toast,
+  NB, $, $$, api, closeModal, confirmDialog, copyText, debounce, el, extensionOf, fileIcon, icon,
+  navigate, openModal, rootUrl, sleep, toast,
 } from "./core.js";
 import {
   downloadUrl, initPreviewCleanup, inlineUrl, isThumbImage, openPreview, previewable,
@@ -10,10 +10,20 @@ import { initSpeedTest } from "./speed.js";
 import { initNotes } from "./notes.js";
 
 const MAX_THUMB_BYTES = 15 * 1024 * 1024;
+const KIND_LABELS = {
+  dir: "文件夹",
+  image: "图片",
+  video: "视频",
+  audio: "音频",
+  doc: "文档",
+  code: "代码与文本",
+  archive: "压缩包",
+};
 
 const state = {
   path: "",
   q: "",
+  kind: "",
   page: 1,
   pageSize: 20,
   sort: "name",
@@ -32,6 +42,10 @@ const state = {
   destSelected: null,
   destExpanded: new Set([""]),
   activeTaskId: null,
+  taskHideTimer: null,
+  zipSources: [],
+  statPath: "",
+  shareTarget: null,
 };
 
 const PREFS = {
@@ -40,6 +54,7 @@ const PREFS = {
   order: "nb_order",
   mode: "nb_view",
   path: "nb_last_path",
+  favs: "nb_favorites",
 };
 
 function pref(key, fallback) {
@@ -58,6 +73,8 @@ export function applyParams(params) {
   const path = hasPath ? params.get("path") : (wantsLast ? (sessionStorage.getItem(PREFS.path) || "") : "");
   state.path = (path || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   state.q = params.get("q") || "";
+  const kind = params.get("kind") || "";
+  state.kind = Object.prototype.hasOwnProperty.call(KIND_LABELS, kind) ? kind : "";
   const page = parseInt(params.get("page") || "1", 10);
   state.page = Number.isFinite(page) && page > 0 ? page : 1;
   state.pageSize = clampPageSize(params.get("page_size") || pref(PREFS.pageSize, "20"));
@@ -73,7 +90,10 @@ export function applyParams(params) {
   localStorage.setItem(PREFS.order, state.order);
   sessionStorage.setItem(PREFS.path, state.path);
   $("#searchInput").value = state.q;
+  const kindSel = $("#kindFilter");
+  if (kindSel) kindSel.value = state.kind;
   renderBreadcrumbs();
+  renderFavorites();
   renderSearchNotice();
   renderModeButtons();
   sortMark();
@@ -86,6 +106,7 @@ function urlForListing(overrides = {}) {
     view: "files",
     path: state.path || "/",
     q: state.q,
+    kind: state.kind,
     page: state.page,
     page_size: state.pageSize,
     sort: state.sort,
@@ -107,6 +128,7 @@ async function loadFiles({ silent = false } = {}) {
       sort: state.sort,
       order: state.order,
       q: state.q,
+      kind: state.kind,
     });
     const data = await api("/api/list?" + query.toString());
     if (seq !== state.loadSeq) return;
@@ -115,10 +137,15 @@ async function loadFiles({ silent = false } = {}) {
     state.totalPages = data.total_pages || 1;
     state.page = data.page || 1;
     state.truncated = !!data.truncated;
+    const validSet = new Set(state.items.map((x) => x.rel_path));
+    for (const sel of Array.from(state.selection)) {
+      if (!validSet.has(sel)) state.selection.delete(sel);
+    }
     renderList();
     renderPager();
     renderSearchNotice();
     renderBreadcrumbs();
+    renderFavorites();
     sessionStorage.setItem(PREFS.path, state.path);
   } catch (err) {
     if (seq !== state.loadSeq) return;
@@ -172,29 +199,87 @@ function renderBreadcrumbs() {
     link.dataset.path = current;
     link.addEventListener("click", (event) => {
       event.preventDefault();
-      navigate(urlForListing({ path: current, q: "", page: 1 }));
+      navigate(urlForListing({ path: current, q: "", kind: "", page: 1 }));
     });
     box.append(sep, link);
   });
-  if (state.q) {
-    const tag = el("span", "search-tag", "搜索: " + state.q);
-    const clear = el("button", "crumb-toggle", "✕");
-    clear.type = "button";
-    clear.title = "清除搜索";
-    clear.addEventListener("click", clearSearch);
-    tag.append(" ", clear);
-    box.appendChild(tag);
+}
+
+function loadFavorites() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS.favs) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((x) => x && typeof x.path === "string" && x.path.length > 0);
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveFavorites(list) {
+  try { localStorage.setItem(PREFS.favs, JSON.stringify(list.slice(0, 20))); } catch (e) {}
+}
+
+function renderFavorites() {
+  const toggle = $("#btnFavToggle");
+  const bar = $("#favBar");
+  const favs = loadFavorites();
+  const isCurrentFav = !!state.path && favs.some((f) => f.path === state.path);
+  if (toggle) {
+    toggle.classList.toggle("hidden", !state.path);
+    toggle.classList.toggle("is-fav", isCurrentFav);
+    toggle.title = isCurrentFav ? "取消收藏当前目录" : "收藏当前目录";
+  }
+  if (!bar) return;
+  bar.innerHTML = "";
+  if (!favs.length) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  const label = el("span", "fav-bar-label");
+  label.append(icon("i-star"), el("span", "", "收藏："));
+  bar.appendChild(label);
+  for (const fav of favs) {
+    const chip = el("button", "fav-chip" + (fav.path === state.path ? " active" : ""), fav.name || fav.path);
+    chip.type = "button";
+    chip.title = "/" + fav.path;
+    chip.addEventListener("click", () => {
+      navigate(urlForListing({ path: fav.path, q: "", kind: "", page: 1 }));
+    });
+    bar.appendChild(chip);
+  }
+}
+
+function toggleFavoriteCurrent() {
+  if (!state.path) return;
+  const favs = loadFavorites();
+  const idx = favs.findIndex((f) => f.path === state.path);
+  if (idx >= 0) {
+    favs.splice(idx, 1);
+    saveFavorites(favs);
+    renderFavorites();
+    toast("已取消目录收藏", "info");
+  } else {
+    const name = state.path.split("/").filter(Boolean).pop() || state.path;
+    favs.unshift({ path: state.path, name });
+    saveFavorites(favs);
+    renderFavorites();
+    toast("已收藏目录：" + name, "success");
   }
 }
 
 function renderSearchNotice() {
   const notice = $("#searchNotice");
-  if (!state.q) {
+  if (!state.q && !state.kind) {
     notice.classList.add("hidden");
     return;
   }
   notice.classList.remove("hidden");
-  $("#searchKeyword").textContent = state.q;
+  const parts = [];
+  if (state.q) parts.push(`关键词「${state.q}」`);
+  if (state.kind && KIND_LABELS[state.kind]) parts.push(`类型「${KIND_LABELS[state.kind]}」`);
+  parts.push(`共 ${state.total} 项`);
+  $("#filterSummary").textContent = "筛选：" + parts.join(" · ");
   $("#searchTruncated").classList.toggle("hidden", !state.truncated);
 }
 
@@ -220,7 +305,14 @@ function renderList() {
   empty.classList.toggle("hidden", !isEmpty);
   $("#listControls")?.classList.toggle("hidden", isEmpty);
   $("#listControls")?.classList.toggle("is-grid", !isEmpty && state.mode === "grid");
-  $("#emptyTitle").textContent = state.q ? "未找到匹配结果" : "当前目录为空";
+  const filtered = !!(state.q || state.kind);
+  $("#emptyTitle").textContent = filtered ? "未找到匹配结果" : "当前目录为空";
+  const emptyHint = $("#emptyHint");
+  if (emptyHint) {
+    if (filtered) emptyHint.textContent = "尝试更换关键词或清除筛选条件";
+    else if (NB.read_only) emptyHint.textContent = "当前为只读浏览模式";
+    else emptyHint.textContent = "把文件拖拽到页面，或按 Ctrl+V 粘贴即可上传";
+  }
   if (isEmpty) {
     renderSelection();
     return;
@@ -319,9 +411,22 @@ function openRowMenu(item, x, y) {
     a.appendChild(el("span", "", "下载"));
     a.addEventListener("click", closeMenus);
     menu.appendChild(a);
+    addItem("复制下载链接", "i-copy", async () => {
+      const fullUrl = location.origin + downloadUrl(item.rel_path);
+      if (await copyText(fullUrl)) toast("下载链接已复制", "success");
+      else toast("复制失败，请手动复制");
+    });
   }
+  if (!NB.read_only && NB.role !== "guest") {
+    addItem("创建临时分享", "i-share", () => openShareCreateModal(item));
+  }
+  addItem("属性与校验", "i-info", () => openStatModal(item));
   if (!NB.read_only) {
     menu.appendChild(el("div", "pop-sep"));
+    if (!item.is_dir && extensionOf(item.name) === "zip") {
+      addItem("解压到此处", "i-archive", () => extractZip(item));
+    }
+    addItem("压缩为 ZIP", "i-archive", () => openZipCreateModal([item.rel_path]));
     addItem("重命名", "i-edit", () => setRename(item.rel_path, item.name));
     addItem("移动", "i-move", () => openMoveModal([item.rel_path], "move"));
     addItem("复制", "i-copy", () => openMoveModal([item.rel_path], "copy"));
@@ -394,7 +499,7 @@ function buildRow(item) {
     dl.appendChild(icon("i-download"));
     actions.appendChild(dl);
   }
-  const hasMore = !NB.read_only || (!item.is_dir && previewable(item.name));
+  const hasMore = true;
   if (hasMore) {
     const more = el("button", "row-icon-btn");
     more.type = "button";
@@ -433,6 +538,17 @@ function buildCard(item) {
     card.classList.toggle("selected", check.checked);
   });
   card.appendChild(check);
+  const more = el("button", "grid-more");
+  more.type = "button";
+  more.title = "更多操作";
+  more.setAttribute("aria-label", "更多操作");
+  more.appendChild(icon("i-more"));
+  more.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const rect = more.getBoundingClientRect();
+    openRowMenu(item, rect.right - 152, rect.bottom + 4);
+  });
+  card.appendChild(more);
   const thumb = el("div", "grid-thumb");
   const sizeOk = typeof item.size_bytes === "number" && item.size_bytes <= MAX_THUMB_BYTES;
   if (!item.is_dir && isThumbImage(item.name) && sizeOk) {
@@ -458,9 +574,13 @@ function buildCard(item) {
   meta.appendChild(sub);
   card.appendChild(meta);
   card.addEventListener("click", () => {
-    if (item.is_dir) navigate(urlForListing({ path: item.rel_path, q: "", page: 1 }));
+    if (item.is_dir) navigate(urlForListing({ path: item.rel_path, q: "", kind: "", page: 1 }));
     else if (previewable(item.name)) openItemPreview(item);
     else window.location.href = downloadUrl(item.rel_path);
+  });
+  card.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    openRowMenu(item, event.clientX, event.clientY);
   });
   return card;
 }
@@ -476,7 +596,7 @@ function renderSelection() {
   $("#selectionInfo").textContent = count ? "已选 " + count + " 项" : "";
   $("#batchBar")?.classList.toggle("hidden", count === 0);
   $("#normalActions")?.classList.toggle("hidden", count > 0 || !!NB.read_only);
-  ["btnBatchCopy", "btnBatchMove", "btnBatchDelete"].forEach((id) => {
+  ["btnBatchZip", "btnBatchCopy", "btnBatchMove", "btnBatchDelete"].forEach((id) => {
     $("#" + id)?.classList.toggle("hidden", !!NB.read_only);
   });
   const scope = state.mode === "grid" ? "#gridView" : "#fileBody";
@@ -543,14 +663,26 @@ function renderPager() {
   };
   addPage("«", 1, state.page <= 1, false);
   addPage("‹", state.page - 1, state.page <= 1, false);
-  addPage(String(state.page), state.page, false, true);
+  const pages = new Set([1, state.totalPages]);
+  for (let p = state.page - 2; p <= state.page + 2; p++) {
+    if (p >= 1 && p <= state.totalPages) pages.add(p);
+  }
+  const sortedPages = Array.from(pages).sort((a, b) => a - b);
+  let prev = 0;
+  for (const p of sortedPages) {
+    if (prev && p - prev > 1) {
+      buttons.appendChild(el("span", "muted", "…"));
+    }
+    addPage(String(p), p, false, p === state.page);
+    prev = p;
+  }
   addPage("›", state.page + 1, state.page >= state.totalPages, false);
   addPage("»", state.totalPages, state.page >= state.totalPages, false);
   pager.append(info, buttons);
 }
 
 function clearSearch() {
-  navigate(urlForListing({ q: "", page: 1 }));
+  navigate(urlForListing({ q: "", kind: "", page: 1 }));
 }
 
 function setRename(path, name) {
@@ -565,11 +697,239 @@ async function doRename() {
   if (!name) { toast("请输入新名称", "warning"); return; }
   try {
     await api("/api/rename", { method: "POST", body: { path: state.renamePath, new_name: name } });
+    state.selection.delete(state.renamePath);
     closeModal("renameModal");
     toast("重命名成功", "success");
     loadFiles();
   } catch (err) {
     toast(err.message);
+  }
+}
+
+async function doMkfile() {
+  const name = $("#newFileName").value.trim();
+  if (!name) { toast("请输入文件名", "warning"); return; }
+  const content = $("#newFileContent").value || "";
+  const btn = $("#btnCreateFile");
+  btn.disabled = true;
+  try {
+    await api("/api/mkfile", {
+      method: "POST",
+      body: { current_path: state.path, name, content },
+    });
+    closeModal("mkfileModal");
+    $("#newFileName").value = "";
+    $("#newFileContent").value = "";
+    toast("文件已创建", "success");
+    loadFiles();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function openZipCreateModal(paths) {
+  if (!paths || !paths.length) return;
+  state.zipSources = paths.slice();
+  const baseName = paths.length === 1
+    ? (paths[0].split("/").filter(Boolean).pop() || "归档") + ".zip"
+    : "批量压缩.zip";
+  $("#zipCreateName").value = baseName;
+  $("#zipCreateHint").textContent = `将选中的 ${paths.length} 个项目打包到当前目录。`;
+  openModal("zipCreateModal");
+  setTimeout(() => $("#zipCreateName").select(), 50);
+}
+
+async function doZipCreate() {
+  const name = $("#zipCreateName").value.trim();
+  if (!name) { toast("请输入压缩包文件名", "warning"); return; }
+  const paths = state.zipSources.slice();
+  closeModal("zipCreateModal");
+  showTask("正在压缩为 ZIP…", { cancellable: true });
+  try {
+    const result = await api("/api/zip/create", {
+      method: "POST",
+      body: { current_path: state.path, paths, name },
+    });
+    state.activeTaskId = result.task_id;
+    const done = await waitTask(result.task_id, (data) => setTaskProgress(data.done, data.total, data.message));
+    hideTask();
+    if (!done) return;
+    toast(done.message || "压缩完成", "success");
+    state.selection.clear();
+    loadFiles({ silent: true });
+  } catch (err) {
+    hideTask();
+    toast(err.message);
+  }
+}
+
+async function openStatModal(item) {
+  state.statPath = item.rel_path;
+  const list = $("#statList");
+  list.innerHTML = "<dt>名称</dt><dd>" + item.name + "</dd><dt>状态</dt><dd>正在读取详情…</dd>";
+  $("#statHashBox").classList.add("hidden");
+  $("#statHashValue").textContent = "—";
+  $("#btnCalcHash").classList.add("hidden");
+  $("#btnCopyHash").classList.add("hidden");
+  openModal("statModal");
+  try {
+    const data = await api("/api/stat?path=" + encodeURIComponent(item.rel_path));
+    if (state.statPath !== item.rel_path) return;
+    list.innerHTML = "";
+    const rows = [
+      ["名称", data.name],
+      ["路径", "/" + (data.rel_path || "")],
+      ["类型", data.is_dir ? "文件夹" : (data.mime || "文件")],
+      ["大小", data.is_dir ? `${data.size}（共 ${data.dir_files || 0} 个文件）` : `${data.size}（${data.size_bytes} 字节）`],
+      ["修改时间", data.mtime || "—"],
+    ];
+    for (const [k, v] of rows) {
+      list.append(el("dt", "", k), el("dd", "", String(v)));
+    }
+    if (!data.is_dir) {
+      $("#btnCalcHash").classList.remove("hidden");
+      $("#btnCalcHash").disabled = false;
+      $("#btnCalcHash").textContent = "计算 SHA-256";
+    }
+  } catch (err) {
+    list.innerHTML = "";
+    list.append(el("dt", "", "错误"), el("dd", "", err.message || "读取失败"));
+  }
+}
+
+async function calcStatHash() {
+  if (!state.statPath) return;
+  const btn = $("#btnCalcHash");
+  btn.disabled = true;
+  btn.textContent = "计算中…";
+  try {
+    const data = await api("/api/stat?hash=1&path=" + encodeURIComponent(state.statPath));
+    $("#statHashBox").classList.remove("hidden");
+    $("#statHashValue").textContent = data.sha256 || "—";
+    btn.classList.add("hidden");
+    $("#btnCopyHash").classList.remove("hidden");
+  } catch (err) {
+    toast(err.message);
+    btn.disabled = false;
+    btn.textContent = "计算 SHA-256";
+  }
+}
+
+function openShareCreateModal(item) {
+  state.shareTarget = item;
+  $("#shareTargetLabel").textContent = (item.is_dir ? "文件夹：" : "文件：") + "/" + item.rel_path;
+  $("#shareExpire").value = "24";
+  $("#shareMaxDl").value = "0";
+  $("#shareCode").value = "";
+  $("#shareNoteInput").value = "";
+  $("#shareCreateForm").classList.remove("hidden");
+  $("#shareCreatedBox").classList.add("hidden");
+  $("#btnCopyShareUrl").classList.add("hidden");
+  $("#btnSubmitShare").classList.remove("hidden");
+  $("#btnSubmitShare").disabled = false;
+  openModal("shareCreateModal");
+}
+
+async function submitShareCreate() {
+  if (!state.shareTarget) return;
+  const btn = $("#btnSubmitShare");
+  btn.disabled = true;
+  btn.textContent = "生成中…";
+  try {
+    const data = await api("/api/shares", {
+      method: "POST",
+      body: {
+        path: state.shareTarget.rel_path,
+        expire_hours: Number($("#shareExpire").value || 0),
+        max_downloads: Number($("#shareMaxDl").value || 0),
+        code: $("#shareCode").value.trim(),
+        note: $("#shareNoteInput").value.trim(),
+      },
+    });
+    const fullUrl = location.origin + data.url_path;
+    $("#shareResultUrl").value = fullUrl;
+    $("#shareCreateForm").classList.add("hidden");
+    $("#shareCreatedBox").classList.remove("hidden");
+    btn.classList.add("hidden");
+    $("#btnCopyShareUrl").classList.remove("hidden");
+    if (await copyText(fullUrl)) toast("分享链接已生成并复制到剪贴板", "success");
+    else toast("分享链接已生成", "success");
+  } catch (err) {
+    toast(err.message);
+    btn.disabled = false;
+  } finally {
+    btn.textContent = "生成链接";
+  }
+}
+
+async function loadShares({ silent = false } = {}) {
+  const list = $("#sharesList");
+  if (!list) return;
+  if (!silent && !list.children.length) {
+    list.innerHTML = '<div class="tree-empty">加载中…</div>';
+  }
+  try {
+    const data = await api("/api/shares");
+    renderShares(data.items || []);
+  } catch (err) {
+    if (!silent) {
+      list.innerHTML = "";
+      list.appendChild(el("div", "tree-empty", err.message || "读取失败"));
+    }
+  }
+}
+
+function renderShares(items) {
+  const list = $("#sharesList");
+  list.innerHTML = "";
+  if (!items.length) {
+    list.appendChild(el("div", "tree-empty", "暂无临时分享链接，可在文件操作菜单中创建"));
+    return;
+  }
+  for (const item of items) {
+    const card = el("div", "note-card");
+    const head = el("div", "note-foot");
+    const title = el("strong", "", item.name + (item.is_dir ? "（文件夹）" : ""));
+    const statusText = item.expired ? "已过期" : item.exhausted ? "次数已满" : "有效中";
+    const badge = el("span", "share-badge " + (item.expired || item.exhausted ? "bad" : "ok"), statusText);
+    head.append(title, badge);
+
+    const meta = [];
+    meta.push("路径：/" + item.rel_path);
+    meta.push(item.expires_time ? "到期：" + item.expires_time : "长期有效");
+    meta.push(item.max_downloads ? `下载：${item.downloads}/${item.max_downloads} 次` : `下载：${item.downloads} 次`);
+    if (item.has_code) meta.push("已设提取码");
+    if (item.note) meta.push("备注：" + item.note);
+    const info = el("div", "muted", meta.join(" · "));
+    info.style.fontSize = "12px";
+
+    const foot = el("div", "note-foot");
+    const shareUrl = location.origin + rootUrl("/s/" + item.id);
+    foot.appendChild(el("span", "muted", "创建于 " + item.created_time));
+    const actions = el("div", "note-actions");
+    const copyBtn = el("button", "btn btn-secondary btn-sm", "复制链接");
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async () => {
+      if (await copyText(shareUrl)) toast("分享链接已复制", "success");
+      else toast("复制失败");
+    });
+    const delBtn = el("button", "btn btn-ghost-danger btn-sm", "撤销");
+    delBtn.type = "button";
+    delBtn.addEventListener("click", async () => {
+      try {
+        await api("/api/shares/delete", { method: "POST", body: { id: item.id } });
+        toast("已撤销分享", "info");
+        loadShares({ silent: true });
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    actions.append(copyBtn, delBtn);
+    foot.appendChild(actions);
+    card.append(head, info, foot);
+    list.appendChild(card);
   }
 }
 
@@ -625,7 +985,7 @@ async function downloadFolder(path) {
     if (!done) { hideTask(); return; }
     setTaskProgress(1, 1, "打包完成，开始下载…");
     window.location.href = rootUrl("/api/download_file?task_id=" + encodeURIComponent(result.task_id));
-    setTimeout(hideTask, 2500);
+    state.taskHideTimer = setTimeout(hideTask, 2500);
   } catch (err) {
     hideTask();
     toast(err.message);
@@ -634,6 +994,17 @@ async function downloadFolder(path) {
 
 async function downloadMany(paths) {
   if (!paths.length) return;
+  if (paths.length === 1) {
+    const single = state.items.find((x) => x.rel_path === paths[0]);
+    if (single && !single.is_dir) {
+      window.location.href = downloadUrl(single.rel_path);
+      return;
+    }
+    if (single && single.is_dir) {
+      downloadFolder(single.rel_path);
+      return;
+    }
+  }
   const choice = await confirmDialog({
     title: "打包下载",
     message: `确定打包下载选中的 ${paths.length} 个项目？`,
@@ -649,7 +1020,7 @@ async function downloadMany(paths) {
     if (!done) { hideTask(); return; }
     setTaskProgress(1, 1, "打包完成，开始下载…");
     window.location.href = rootUrl("/api/download_file?task_id=" + encodeURIComponent(result.task_id));
-    setTimeout(hideTask, 2500);
+    state.taskHideTimer = setTimeout(hideTask, 2500);
   } catch (err) {
     hideTask();
     toast(err.message);
@@ -657,6 +1028,10 @@ async function downloadMany(paths) {
 }
 
 function showTask(text, { cancellable = false } = {}) {
+  if (state.taskHideTimer) {
+    clearTimeout(state.taskHideTimer);
+    state.taskHideTimer = null;
+  }
   let panel = $("#taskPanel");
   if (!panel) {
     panel = el("div", "task-panel");
@@ -709,6 +1084,10 @@ function setTaskProgress(done, total, message) {
 }
 
 function hideTask() {
+  if (state.taskHideTimer) {
+    clearTimeout(state.taskHideTimer);
+    state.taskHideTimer = null;
+  }
   state.activeTaskId = null;
   const panel = $("#taskPanel");
   if (panel) panel.classList.add("hidden");
@@ -749,8 +1128,11 @@ async function loadDests() {
   const tree = $("#destTree");
   tree.innerHTML = '<div class="tree-empty">加载中…</div>';
   try {
-    const exclude = encodeURIComponent(state.destSources.join(","));
-    const data = await api("/api/folders?exclude=" + exclude);
+    const q = new URLSearchParams({
+      exclude: state.destSources.join(","),
+      exclude_json: JSON.stringify(state.destSources),
+    });
+    const data = await api("/api/folders?" + q.toString());
     state.destFolders = data.folders || [];
     renderDestTree();
   } catch (err) {
@@ -925,6 +1307,38 @@ function bindToolbar() {
   $("#newFolderName").addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); doMkdir(); }
   });
+  $("#btnNewFile")?.addEventListener("click", () => {
+    $("#newFileName").value = "";
+    $("#newFileContent").value = "";
+    openModal("mkfileModal");
+    setTimeout(() => $("#newFileName").focus(), 50);
+  });
+  $("#btnCreateFile")?.addEventListener("click", doMkfile);
+  $("#newFileName")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); doMkfile(); }
+  });
+  $("#btnDoZipCreate")?.addEventListener("click", doZipCreate);
+  $("#zipCreateName")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); doZipCreate(); }
+  });
+  $("#btnCalcHash")?.addEventListener("click", calcStatHash);
+  $("#btnCopyHash")?.addEventListener("click", async () => {
+    const hash = $("#statHashValue").textContent;
+    if (hash && hash !== "—" && await copyText(hash)) toast("SHA-256 已复制", "success");
+    else toast("复制失败");
+  });
+  $("#btnSubmitShare")?.addEventListener("click", submitShareCreate);
+  $("#btnCopyShareUrl")?.addEventListener("click", async () => {
+    const u = $("#shareResultUrl").value;
+    if (u && await copyText(u)) toast("分享链接已复制", "success");
+    else toast("复制失败");
+  });
+  $("#btnShares")?.addEventListener("click", () => {
+    openModal("sharesModal");
+    loadShares();
+  });
+  $("#btnRefreshShares")?.addEventListener("click", () => loadShares());
+  $("#btnFavToggle")?.addEventListener("click", toggleFavoriteCurrent);
   $("#btnRename").addEventListener("click", doRename);
   $("#renameInput").addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); doRename(); }
@@ -938,9 +1352,12 @@ function bindToolbar() {
     event.target.value = "";
   });
   $("#btnRefresh").addEventListener("click", () => loadFiles());
+  $("#kindFilter")?.addEventListener("change", (event) => {
+    navigate(urlForListing({ kind: event.target.value, page: 1 }));
+  });
   const runSearch = () => {
     const q = $("#searchInput").value.trim();
-    if (q !== state.q) navigate(urlForListing({ q, page: 1 }));
+    if (q !== state.q) navigate(urlForListing({ q, page: 1 }), { replace: true });
   };
   $("#searchForm").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -950,6 +1367,7 @@ function bindToolbar() {
   $("#searchInput").addEventListener("input", debounce(runSearch, 350));
   $("#btnClearSearch").addEventListener("click", clearSearch);
   $("#btnBatchDownload").addEventListener("click", () => downloadMany(selectedPaths()));
+  $("#btnBatchZip")?.addEventListener("click", () => openZipCreateModal(selectedPaths()));
   $("#btnBatchDelete").addEventListener("click", () => deletePaths(selectedPaths()));
   $("#btnBatchMove").addEventListener("click", () => openMoveModal(selectedPaths(), "move"));
   $("#btnBatchCopy").addEventListener("click", () => openMoveModal(selectedPaths(), "copy"));
@@ -975,9 +1393,18 @@ function bindToolbar() {
 }
 
 export function initFiles() {
-  if (NB.read_only) {
-    $("#normalActions")?.classList.add("hidden");
-  }
+  const syncPermissions = () => {
+    const ro = !!NB.read_only;
+    const isGuest = NB.role === "guest";
+    $("#normalActions")?.classList.toggle("hidden", ro || state.selection.size > 0);
+    $("#btnShares")?.classList.toggle("hidden", ro || isGuest);
+  };
+  syncPermissions();
+  window.addEventListener("nb:readonly-change", () => {
+    syncPermissions();
+    renderSelection();
+    renderList();
+  });
   bindTableEvents();
   bindToolbar();
   initUpload({

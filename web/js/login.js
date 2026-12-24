@@ -10,6 +10,15 @@
   let locked = false;
   let blocked = false;
   let timer = null;
+  const togglePwd = document.getElementById("togglePwd");
+  if (togglePwd) {
+    togglePwd.addEventListener("click", () => {
+      const nextType = password.type === "password" ? "text" : "password";
+      password.type = nextType;
+      togglePwd.textContent = nextType === "password" ? "显示" : "隐藏";
+      password.focus();
+    });
+  }
 
   function cookie(name) {
     for (const part of (document.cookie || "").split(";")) {

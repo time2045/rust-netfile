@@ -1,7 +1,7 @@
-use crate::auth::{self, client_ip, forwarded_prefix};
+use crate::auth::{self, client_ip, forwarded_prefix, SessionRole};
 use crate::error::ApiError;
 use crate::state::{AppState, SharedState};
-use axum::extract::{ConnectInfo, Path as AxumPath, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path as AxumPath, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -16,6 +16,7 @@ pub mod api_download;
 pub mod api_files;
 pub mod api_list;
 pub mod api_notes;
+pub mod api_shares;
 pub mod api_speed;
 pub mod api_upload;
 pub mod assets;
@@ -23,24 +24,39 @@ pub mod assets;
 pub fn build_router(state: SharedState) -> Router {
     let public = Router::new()
         .route("/login", get(login_page))
+        .route("/s/{id}", get(api_shares::share_page))
+        .route("/api/share/info", get(api_shares::share_info))
+        .route("/api/share/download", get(api_shares::share_download))
         .route("/api/login", post(api_auth::login))
         .route("/api/ping", get(api_auth::ping))
         .route("/config.js", get(config_js))
         .route("/static/{*file}", get(static_file))
-        .route("/favicon.ico", get(favicon));
+        .route("/favicon.ico", get(favicon))
+        .route("/favicon.svg", get(favicon_svg));
 
     let protected = Router::new()
         .route("/", get(index_page))
         .route("/api/logout", post(api_auth::logout))
         .route("/api/list", get(api_list::list))
         .route("/api/folders", get(api_list::folders))
+        .route("/api/stat", get(api_files::stat))
         .route("/api/download", get(api_download::download))
         .route("/api/preview", get(api_download::preview))
-        .route("/api/text/save", post(api_download::save_text))
+        .route(
+            "/api/text/save",
+            post(api_download::save_text).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         .route("/api/zip/list", get(api_download::zip_list))
+        .route("/api/zip/entry", get(api_download::zip_entry))
         .route("/api/zip/extract", post(api_download::zip_extract))
+        .route("/api/zip/create", post(api_files::zip_create))
         .route("/api/notes", get(api_notes::list).post(api_notes::add))
         .route("/api/notes/delete", post(api_notes::delete))
+        .route(
+            "/api/shares",
+            get(api_shares::list_shares).post(api_shares::create_share),
+        )
+        .route("/api/shares/delete", post(api_shares::delete_share))
         .route("/api/download_folder", post(api_download::download_folder))
         .route("/api/download_many", post(api_download::download_many))
         .route("/api/download_file", get(api_download::download_file))
@@ -48,6 +64,10 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/api/task/cancel", post(api_download::task_cancel))
         .route("/api/task/cleanup", post(api_download::task_cleanup))
         .route("/api/mkdir", post(api_files::mkdir))
+        .route(
+            "/api/mkfile",
+            post(api_files::mkfile).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
         .route("/api/rename", post(api_files::rename))
         .route("/api/move", post(api_files::move_one))
         .route("/api/move_many", post(api_files::move_many))
@@ -55,7 +75,10 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/api/copy_many", post(api_files::copy_many))
         .route("/api/delete", post(api_files::delete))
         .route("/api/delete_many", post(api_files::delete_many))
-        .route("/api/check_conflicts", post(api_files::check_conflicts))
+        .route(
+            "/api/check_conflicts",
+            post(api_files::check_conflicts).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
         .route("/api/upload/status", get(api_upload::status))
         .route("/api/upload/chunk", post(api_upload::chunk))
         .route("/api/upload/complete", post(api_upload::complete))
@@ -103,7 +126,10 @@ pub fn login_path(prefix: &str) -> String {
 }
 
 fn is_asset_request(path: &str) -> bool {
-    path.starts_with("/static/") || path == "/favicon.ico" || path == "/config.js"
+    path.starts_with("/static/")
+        || path == "/favicon.ico"
+        || path == "/favicon.svg"
+        || path == "/config.js"
 }
 
 fn skip_access_log(path: &str) -> bool {
@@ -170,9 +196,9 @@ async fn track_requests(
     let started = Instant::now();
     let ip = client_ip(req.headers(), &addr);
     state.stats.request_start();
-    state.stats.touch_client(&ip);
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    state.stats.touch_client(&ip, &path);
     let query = req.uri().query().unwrap_or("").to_string();
     let response = next.run(req).await;
     state.stats.request_end();
@@ -195,11 +221,13 @@ async fn track_requests(
 
 async fn csrf_guard(
     State(_state): State<SharedState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
     let headers = req.headers().clone();
     let path = req.uri().path().to_string();
+    let secure = auth::request_is_secure(&headers, &addr);
     let had_csrf = auth::cookie_value(&headers, auth::CSRF_COOKIE).is_some();
     if auth::is_mutating(req.method()) && !auth::csrf_matches(&headers) {
         return Err(ApiError::forbidden("页面已过期，请刷新后重试"));
@@ -209,7 +237,7 @@ async fn csrf_guard(
     let should_issue = !had_csrf && matches!(path.as_str(), "/" | "/login" | "/api/ping");
     if should_issue {
         let token = crate::config::random_hex(16);
-        if let Ok(value) = HeaderValue::from_str(&auth::csrf_cookie(&token)) {
+        if let Ok(value) = HeaderValue::from_str(&auth::csrf_cookie(&token, secure)) {
             response.headers_mut().append(header::SET_COOKIE, value);
         }
     }
@@ -226,6 +254,7 @@ fn is_write_api(method: &axum::http::Method, path: &str) -> bool {
     matches!(
         path,
         "/api/mkdir"
+            | "/api/mkfile"
             | "/api/rename"
             | "/api/move"
             | "/api/move_many"
@@ -235,8 +264,11 @@ fn is_write_api(method: &axum::http::Method, path: &str) -> bool {
             | "/api/delete_many"
             | "/api/text/save"
             | "/api/zip/extract"
+            | "/api/zip/create"
             | "/api/notes"
             | "/api/notes/delete"
+            | "/api/shares"
+            | "/api/shares/delete"
     )
 }
 
@@ -245,8 +277,19 @@ async fn read_only_guard(
     req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    if state.cfg().read_only && is_write_api(req.method(), req.uri().path()) {
-        return Err(ApiError::forbidden("当前为只读模式，禁止修改或上传文件"));
+    let role = req
+        .extensions()
+        .get::<SessionRole>()
+        .copied()
+        .unwrap_or(SessionRole::Admin);
+    let effective_ro = state.cfg().read_only || role.is_guest();
+    if effective_ro && is_write_api(req.method(), req.uri().path()) {
+        let msg = if role.is_guest() {
+            "当前为只读访客账号，禁止修改或上传文件"
+        } else {
+            "当前为只读模式，禁止修改或上传文件"
+        };
+        return Err(ApiError::forbidden(msg));
     }
     Ok(next.run(req).await)
 }
@@ -254,7 +297,7 @@ async fn read_only_guard(
 async fn require_auth(
     State(state): State<SharedState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
     let path = req.uri().path().to_string();
@@ -267,13 +310,15 @@ async fn require_auth(
         return Ok(redirect_to(&login_path(&prefix)));
     }
     let cfg = state.cfg();
-    if !cfg.has_password() {
+    if !cfg.has_password() && !cfg.has_guest_password() {
+        req.extensions_mut().insert(SessionRole::Admin);
         return Ok(next.run(req).await);
     }
-    let session_ok = auth::cookie_value(req.headers(), auth::SESSION_COOKIE)
-        .and_then(|value| auth::verify_session_value(&cfg.secret, &cfg.auth_epoch, &value))
-        .is_some();
-    if session_ok {
+    let session_role = auth::cookie_value(req.headers(), auth::SESSION_COOKIE)
+        .and_then(|value| auth::verify_role_session(&cfg.secret, &cfg.auth_epoch, &value))
+        .map(|(role, _)| role);
+    if let Some(role) = session_role {
+        req.extensions_mut().insert(role);
         return Ok(next.run(req).await);
     }
     if is_api {
@@ -308,9 +353,9 @@ async fn login_page(
     let cfg = state.cfg();
     let prefix = forwarded_prefix(req.headers(), &addr);
     let authed = auth::cookie_value(req.headers(), auth::SESSION_COOKIE)
-        .and_then(|value| auth::verify_session_value(&cfg.secret, &cfg.auth_epoch, &value))
+        .and_then(|value| auth::verify_role_session(&cfg.secret, &cfg.auth_epoch, &value))
         .is_some();
-    if !cfg.has_password() || authed {
+    if (!cfg.has_password() && !cfg.has_guest_password()) || authed {
         if state.is_locked() {
             return assets::html_response(assets::LOGIN_HTML, &state);
         }
@@ -326,12 +371,18 @@ async fn config_js(
 ) -> Response {
     let prefix = forwarded_prefix(req.headers(), &addr);
     let cfg = state.cfg();
+    let role = auth::cookie_value(req.headers(), auth::SESSION_COOKIE)
+        .and_then(|value| auth::verify_role_session(&cfg.secret, &cfg.auth_epoch, &value))
+        .map(|(r, _)| r)
+        .unwrap_or(SessionRole::Admin);
+    let effective_read_only = cfg.read_only || role.is_guest();
     let body = serde_json::json!({
         "root": prefix,
         "version": crate::config::APP_VERSION,
         "locked": state.is_locked(),
-        "has_password": cfg.has_password(),
-        "read_only": cfg.read_only,
+        "has_password": cfg.has_password() || cfg.has_guest_password(),
+        "read_only": effective_read_only,
+        "role": role.as_str(),
         "conflict_mode": cfg.conflict_mode.as_str(),
         "upload_limit_bytes": crate::config::upload_limit_bytes(&cfg),
     })
@@ -399,7 +450,20 @@ async fn favicon() -> Response {
     );
     response.headers_mut().insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=86400"),
+        HeaderValue::from_static("no-cache"),
+    );
+    response
+}
+
+async fn favicon_svg() -> Response {
+    let mut response = assets::FAVICON_SVG.into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("image/svg+xml; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
     );
     response
 }

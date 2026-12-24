@@ -63,18 +63,77 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionRole {
+    Admin,
+    Guest,
+}
+
+impl SessionRole {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SessionRole::Admin => "admin",
+            SessionRole::Guest => "guest",
+        }
+    }
+
+    pub fn is_guest(&self) -> bool {
+        matches!(self, SessionRole::Guest)
+    }
+}
+
 fn session_signature(secret: &str, epoch: &str, expires: u64) -> String {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("hmac accepts any key");
     mac.update(format!("nb-session:v1:{epoch}:{expires}").as_bytes());
     hex(&mac.finalize().into_bytes())
 }
 
-pub fn create_session_value(secret: &str, epoch: &str, hours: u32) -> String {
-    let expires = now_secs() + (hours as u64) * 3600;
-    format!("{expires}.{}", session_signature(secret, epoch, expires))
+fn role_session_signature(secret: &str, epoch: &str, role: SessionRole, expires: u64) -> String {
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("hmac accepts any key");
+    mac.update(format!("nb-session:v2:{epoch}:{}:{expires}", role.as_str()).as_bytes());
+    hex(&mac.finalize().into_bytes())
 }
 
-pub fn verify_session_value(secret: &str, epoch: &str, value: &str) -> Option<u64> {
+pub fn create_session_value(secret: &str, epoch: &str, hours: u32) -> String {
+    create_role_session_value(secret, epoch, SessionRole::Admin, hours)
+}
+
+pub fn create_role_session_value(
+    secret: &str,
+    epoch: &str,
+    role: SessionRole,
+    hours: u32,
+) -> String {
+    let expires = now_secs() + (hours as u64) * 3600;
+    format!(
+        "v2.{}.{expires}.{}",
+        role.as_str(),
+        role_session_signature(secret, epoch, role, expires)
+    )
+}
+
+pub fn verify_role_session(secret: &str, epoch: &str, value: &str) -> Option<(SessionRole, u64)> {
+    if let Some(rest) = value.strip_prefix("v2.") {
+        let mut parts = rest.splitn(3, '.');
+        let role_str = parts.next()?;
+        let exp_text = parts.next()?;
+        let sig = parts.next()?;
+        let role = match role_str {
+            "admin" => SessionRole::Admin,
+            "guest" => SessionRole::Guest,
+            _ => return None,
+        };
+        let expires: u64 = exp_text.parse().ok()?;
+        if expires <= now_secs() {
+            return None;
+        }
+        let expected = role_session_signature(secret, epoch, role, expires);
+        if expected.as_bytes().ct_eq(sig.as_bytes()).unwrap_u8() == 1 {
+            return Some((role, expires));
+        }
+        return None;
+    }
+    // 兼容旧版 v1 会话签名
     let (exp_text, sig) = value.split_once('.')?;
     let expires: u64 = exp_text.parse().ok()?;
     if expires <= now_secs() {
@@ -82,10 +141,14 @@ pub fn verify_session_value(secret: &str, epoch: &str, value: &str) -> Option<u6
     }
     let expected = session_signature(secret, epoch, expires);
     if expected.as_bytes().ct_eq(sig.as_bytes()).unwrap_u8() == 1 {
-        Some(expires)
+        Some((SessionRole::Admin, expires))
     } else {
         None
     }
+}
+
+pub fn verify_session_value(secret: &str, epoch: &str, value: &str) -> Option<u64> {
+    verify_role_session(secret, epoch, value).map(|(_, exp)| exp)
 }
 
 pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -137,8 +200,8 @@ pub fn clear_session_cookie(secure: bool) -> String {
     cookie_string(SESSION_COOKIE, "", Some(0), true, secure)
 }
 
-pub fn csrf_cookie(value: &str) -> String {
-    cookie_string(CSRF_COOKIE, value, Some(30 * 24 * 3600), false, false)
+pub fn csrf_cookie(value: &str, secure: bool) -> String {
+    cookie_string(CSRF_COOKIE, value, Some(30 * 24 * 3600), false, secure)
 }
 
 pub fn csrf_matches(headers: &HeaderMap) -> bool {

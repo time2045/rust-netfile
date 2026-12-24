@@ -79,6 +79,8 @@ pub struct AppConfig {
     pub bind_lan: bool,
     pub root_dir: String,
     pub password_hash: Option<String>,
+    pub guest_password_hash: Option<String>,
+    pub guest_subpath: String,
     pub upload_limit_mb: u64,
     pub conflict_mode: ConflictMode,
     pub zip_compress: ZipCompress,
@@ -100,6 +102,8 @@ impl Default for AppConfig {
             bind_lan: true,
             root_dir: String::new(),
             password_hash: None,
+            guest_password_hash: None,
+            guest_subpath: String::new(),
             upload_limit_mb: 0,
             conflict_mode: ConflictMode::Ask,
             zip_compress: ZipCompress::Standard,
@@ -119,6 +123,13 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn has_password(&self) -> bool {
         self.password_hash
+            .as_ref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    }
+
+    pub fn has_guest_password(&self) -> bool {
+        self.guest_password_hash
             .as_ref()
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false)
@@ -280,6 +291,16 @@ pub fn validate(cfg: &mut AppConfig, data_dir: &Path) -> Result<(), String> {
         return Err("端口号必须在 1-65535 范围内".into());
     }
     normalize_root(cfg, data_dir)?;
+    cfg.guest_subpath = cfg
+        .guest_subpath
+        .replace('\\', "/")
+        .trim()
+        .trim_matches('/')
+        .to_string();
+    if !cfg.guest_subpath.is_empty() {
+        crate::paths::validate_rel_path(&cfg.guest_subpath)
+            .map_err(|e| format!("访客子目录路径无效：{e}"))?;
+    }
     if cfg.upload_limit_mb > 10 * 1024 * 1024 {
         return Err("上传限制过大（最大 10 TB）".into());
     }
