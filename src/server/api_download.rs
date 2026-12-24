@@ -1,7 +1,7 @@
 use crate::archive::{build_zip, extract_zip, list_zip, unique_top_names, ZipSpec};
 use crate::auth::client_ip;
 use crate::error::{ApiError, ApiResult};
-use crate::paths::{auto_rename, resolve_existing};
+use crate::paths::{is_link_like, resolve_existing};
 use crate::server::{get_str, get_str_opt, json_value, shared};
 use crate::state::SharedState;
 use crate::tasks::TaskResult;
@@ -484,11 +484,11 @@ pub async fn save_text(state: State<SharedState>, body: Bytes) -> ApiResult<Json
     }
     let root = state.root();
     let path = resolve_existing(&root, &rel)?;
-    let meta = tokio::fs::metadata(&path)
+    let meta = tokio::fs::symlink_metadata(&path)
         .await
         .map_err(|_| ApiError::not_found("文件不存在"))?;
-    if !meta.is_file() {
-        return Err(ApiError::bad("目标不是文件"));
+    if is_link_like(&meta) || !meta.is_file() {
+        return Err(ApiError::bad("目标不是可编辑的普通文件"));
     }
     let ext = path
         .extension()
@@ -497,9 +497,17 @@ pub async fn save_text(state: State<SharedState>, body: Bytes) -> ApiResult<Json
     if !is_text_ext(&ext) {
         return Err(ApiError::bad("该文件类型不支持在线编辑"));
     }
-    tokio::fs::write(&path, content.as_bytes())
-        .await
-        .map_err(|e| ApiError::internal(format!("保存文件失败：{e}")))?;
+    // 同目录临时文件 + 原子替换，防止中途异常损坏原文件
+    let tmp_name = format!(".nb_edit_{}.tmp", uuid::Uuid::new_v4().simple());
+    let tmp_path = path.with_file_name(tmp_name);
+    if let Err(err) = tokio::fs::write(&tmp_path, content.as_bytes()).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(ApiError::internal(format!("保存文件失败：{err}")));
+    }
+    if let Err(err) = tokio::fs::rename(&tmp_path, &path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(ApiError::internal(format!("保存文件失败：{err}")));
+    }
     state.dir_sizes.invalidate_ancestors(&root, &path);
     state
         .log
@@ -540,6 +548,24 @@ pub async fn zip_list(
     })))
 }
 
+fn reserve_extract_dir(parent: &std::path::Path, stem: &str) -> Result<PathBuf, ApiError> {
+    let first = parent.join(stem);
+    match std::fs::create_dir(&first) {
+        Ok(_) => return Ok(first),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(ApiError::internal(format!("无法创建解压目录：{e}"))),
+    }
+    for i in 1..10_000u32 {
+        let candidate = parent.join(format!("{stem}({i})"));
+        match std::fs::create_dir(&candidate) {
+            Ok(_) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(ApiError::internal(format!("无法创建解压目录：{e}"))),
+        }
+    }
+    Err(ApiError::conflict("同名解压目录过多，请手动清理后重试"))
+}
+
 pub async fn zip_extract(state: State<SharedState>, body: Bytes) -> ApiResult<Json<Value>> {
     let state = shared(state);
     let data = json_value(&body)?;
@@ -561,7 +587,8 @@ pub async fn zip_extract(state: State<SharedState>, body: Bytes) -> ApiResult<Js
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "解压文件".into());
-    let dest_dir = auto_rename(&parent.join(&stem));
+    // 原子抢占独立解压目录，消除并发重复点击解压时的目录竞态
+    let dest_dir = reserve_extract_dir(parent, &stem)?;
     let dest_name = dest_dir
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -570,6 +597,7 @@ pub async fn zip_extract(state: State<SharedState>, body: Bytes) -> ApiResult<Js
         .tasks
         .try_create_heavy("unzip", format!("正在解压到 {dest_name} ..."))
     else {
+        let _ = std::fs::remove_dir(&dest_dir);
         return Err(ApiError::too_many("当前后台任务过多，请稍后重试"));
     };
     let task_id = task.id.clone();

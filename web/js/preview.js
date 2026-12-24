@@ -1,5 +1,6 @@
 import {
-  NB, $, $$, api, closeModal, el, extensionOf, formatSize, openModal, rootUrl, toast,
+  NB, $, $$, api, closeModal, el, extensionOf, formatSize, openModal, rootUrl, showLockScreen,
+  toast,
 } from "./core.js";
 
 const IMAGE_EXTS = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "ico"];
@@ -221,8 +222,16 @@ export async function openPreview(item, { gallery = [], onExtract = null, onSave
       credentials: "same-origin",
     });
     if (response.status === 401) { location.href = rootUrl("/login"); return; }
+    if (response.status === 423) { showLockScreen(); return; }
     const text = await response.text();
-    if (!response.ok) throw new Error(text || "无法预览该文件");
+    if (!response.ok) {
+      let msg = text || "无法预览该文件";
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && parsed.message) msg = parsed.message;
+      } catch (e) {}
+      throw new Error(msg);
+    }
     if (ctx.item?.rel_path !== item.rel_path) return;
     const truncated = response.headers.get("x-preview-truncated") === "1";
     ctx.originalText = text;
@@ -272,6 +281,12 @@ export function initPreviewCleanup() {
   document.addEventListener("keydown", (event) => {
     if (!modal.classList.contains("open")) return;
     if (ctx.editing) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        exitTextEdit(ctx.originalText);
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         saveTextEdit();
@@ -280,7 +295,7 @@ export function initPreviewCleanup() {
     }
     if (event.key === "ArrowLeft") stepGallery(-1);
     else if (event.key === "ArrowRight") stepGallery(1);
-  });
+  }, true);
 
   // 移动端图片左右滑动手势切换
   let touchX = 0;

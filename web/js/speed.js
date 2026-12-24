@@ -1,5 +1,6 @@
 import {
-  $, formatSize, formatSpeed, openModal, ping, readCookie, rootUrl,
+  NB, $, formatSize, formatSpeed, hideLockScreen, openModal, ping, readCookie, rootUrl,
+  showLockScreen, toast,
 } from "./core.js";
 
 export function initSpeedTest() {
@@ -18,25 +19,40 @@ export function initSpeedTest() {
 
   async function measurePing(n = 4) {
     const values = [];
+    let lastData = null;
     for (let i = 0; i < n; i++) {
       const started = performance.now();
-      await ping();
+      lastData = await ping();
       values.push(performance.now() - started);
     }
     const avg = Math.round(values.reduce((a, b) => a + b, 0) / values.length);
     const jitter = Math.round(Math.max(...values) - Math.min(...values));
-    return { avg, jitter };
+    return { avg, jitter, data: lastData };
   }
 
+  let notifiedReadOnlyChange = false;
   async function refreshChip() {
     if (chipRunning || speedRunning) return;
     chipRunning = true;
     try {
-      const { avg } = await measurePing(3);
+      const { avg, data } = await measurePing(3);
       const [cls, label] = level(avg);
       dot.className = "net-dot " + cls;
       text.textContent = avg + " ms";
       chip.title = label + " · 点击打开网络测速";
+      if (data && data.locked) {
+        showLockScreen();
+      } else if (data && data.locked === false) {
+        hideLockScreen();
+      }
+      if (data && typeof data.read_only === "boolean" && data.read_only !== !!NB.read_only) {
+        NB.read_only = data.read_only;
+        $("#roBadge")?.classList.toggle("hidden", !data.read_only);
+        if (!notifiedReadOnlyChange) {
+          notifiedReadOnlyChange = true;
+          toast(data.read_only ? "服务已切换为只读模式，建议刷新页面" : "服务已恢复读写模式，建议刷新页面", "info", 5000);
+        }
+      }
     } catch (e) {
       dot.className = "net-dot bad";
       text.textContent = "离线";

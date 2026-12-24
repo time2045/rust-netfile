@@ -114,6 +114,7 @@ pub async fn ping(state: State<SharedState>) -> Json<serde_json::Value> {
         "success": true,
         "t": now,
         "locked": state.is_locked(),
+        "read_only": state.cfg().read_only,
         "version": config::APP_VERSION,
     }))
 }

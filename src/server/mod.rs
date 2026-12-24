@@ -217,6 +217,9 @@ async fn csrf_guard(
 }
 
 fn is_write_api(method: &axum::http::Method, path: &str) -> bool {
+    if path.starts_with("/api/upload/") {
+        return true;
+    }
     if !auth::is_mutating(method) {
         return false;
     }
@@ -230,9 +233,6 @@ fn is_write_api(method: &axum::http::Method, path: &str) -> bool {
             | "/api/copy_many"
             | "/api/delete"
             | "/api/delete_many"
-            | "/api/upload/chunk"
-            | "/api/upload/complete"
-            | "/api/upload/abort"
             | "/api/text/save"
             | "/api/zip/extract"
             | "/api/notes"
