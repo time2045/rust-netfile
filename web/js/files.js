@@ -141,7 +141,7 @@ function renderBreadcrumbs() {
   root.href = "#";
   root.dataset.path = "";
   root.appendChild(icon("i-home"));
-  root.append(" 根目录");
+  root.appendChild(el("span", "", "根目录"));
   root.addEventListener("click", (event) => {
     event.preventDefault();
     navigate(urlForListing({ path: "", q: "", page: 1 }));
@@ -914,5 +914,21 @@ export function initFiles() {
   initNotes();
   $("#searchInput").addEventListener("keydown", (event) => {
     if (event.key === "Escape") clearSearch();
+  });
+  // PC 快捷键：/ 聚焦搜索，Backspace 返回上级目录
+  document.addEventListener("keydown", (event) => {
+    const tag = (event.target && event.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
+    if ($(".modal.open") || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "/") {
+      event.preventDefault();
+      const input = $("#searchInput");
+      if (input) { input.focus(); input.select(); }
+    } else if (event.key === "Backspace" && state.path) {
+      event.preventDefault();
+      const parts = state.path.split("/").filter(Boolean);
+      parts.pop();
+      navigate(urlForListing({ path: parts.join("/"), q: "", page: 1 }));
+    }
   });
 }

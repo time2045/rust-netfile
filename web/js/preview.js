@@ -1,6 +1,6 @@
 import {
-  NB, $, $$, api, closeModal, el, extensionOf, formatSize, openModal, rootUrl, showLockScreen,
-  toast,
+  NB, $, $$, api, closeModal, copyText, el, extensionOf, formatSize, openModal, rootUrl,
+  showLockScreen, toast,
 } from "./core.js";
 
 const IMAGE_EXTS = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "ico"];
@@ -93,11 +93,150 @@ function enterTextEdit() {
   area.focus();
 }
 
+function appendInline(parent, text) {
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  let last = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > last) parent.append(text.slice(last, match.index));
+    const tok = match[0];
+    if (tok.startsWith("**") && tok.endsWith("**")) {
+      parent.appendChild(el("strong", "", tok.slice(2, -2)));
+    } else if (tok.startsWith("`") && tok.endsWith("`")) {
+      parent.appendChild(el("code", "", tok.slice(1, -1)));
+    } else if (tok.startsWith("[")) {
+      const m = tok.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+      if (m) {
+        const a = el("a", "", m[1]);
+        a.href = m[2];
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        parent.appendChild(a);
+      } else {
+        parent.append(tok);
+      }
+    }
+    last = tokenRe.lastIndex;
+  }
+  if (last < text.length) parent.append(text.slice(last));
+}
+
+function renderMarkdown(text) {
+  const wrap = el("div", "md-view");
+  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    if (line.trim().startsWith("```")) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i++]);
+      }
+      if (i < lines.length) i++;
+      const pre = el("pre", "md-code");
+      pre.appendChild(el("code", "", codeLines.join("\n")));
+      wrap.appendChild(pre);
+      continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      const h = el("h" + heading[1].length);
+      appendInline(h, heading[2].trim());
+      wrap.appendChild(h);
+      i++;
+      continue;
+    }
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+      wrap.appendChild(el("hr"));
+      i++;
+      continue;
+    }
+    if (line.startsWith(">")) {
+      const quote = el("blockquote");
+      while (i < lines.length && lines[i].startsWith(">")) {
+        const p = el("p");
+        appendInline(p, lines[i].replace(/^>\s?/, ""));
+        quote.appendChild(p);
+        i++;
+      }
+      wrap.appendChild(quote);
+      continue;
+    }
+    // GFM 表格
+    if (line.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+      const parseCells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((s) => s.trim());
+      const table = el("table", "md-table");
+      const thead = el("thead");
+      const headTr = el("tr");
+      for (const cell of parseCells(line)) {
+        const th = el("th");
+        appendInline(th, cell);
+        headTr.appendChild(th);
+      }
+      thead.appendChild(headTr);
+      table.appendChild(thead);
+      const tbody = el("tbody");
+      i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const tr = el("tr");
+        for (const cell of parseCells(lines[i])) {
+          const td = el("td");
+          appendInline(td, cell);
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+        i++;
+      }
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      continue;
+    }
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const ul = el("ul");
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        const li = el("li");
+        appendInline(li, lines[i].replace(/^\s*[-*+]\s+/, ""));
+        ul.appendChild(li);
+        i++;
+      }
+      wrap.appendChild(ul);
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const ol = el("ol");
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        const li = el("li");
+        appendInline(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
+        ol.appendChild(li);
+        i++;
+      }
+      wrap.appendChild(ol);
+      continue;
+    }
+    const p = el("p");
+    appendInline(p, line);
+    wrap.appendChild(p);
+    i++;
+  }
+  return wrap;
+}
+
+function renderTextContent(body, text) {
+  body.innerHTML = "";
+  const isMd = ctx.item && extensionOf(ctx.item.name) === "md";
+  if (isMd) {
+    body.appendChild(renderMarkdown(text));
+  } else {
+    body.appendChild(el("pre", "", text));
+  }
+}
+
 function exitTextEdit(text) {
   ctx.editing = false;
   const body = $("#previewBody");
-  body.innerHTML = "";
-  body.appendChild(el("pre", "", text));
+  renderTextContent(body, text);
   $("#previewSave").classList.add("hidden");
   $("#previewCancelEdit").classList.add("hidden");
   if (!NB.read_only) $("#previewEdit").classList.remove("hidden");
@@ -235,8 +374,7 @@ export async function openPreview(item, { gallery = [], onExtract = null, onSave
     if (ctx.item?.rel_path !== item.rel_path) return;
     const truncated = response.headers.get("x-preview-truncated") === "1";
     ctx.originalText = text;
-    body.innerHTML = "";
-    body.appendChild(el("pre", "", text));
+    renderTextContent(body, text);
     if (truncated) {
       body.appendChild(el("p", "preview-note", "文件超过 512 KB，仅预览前 512 KB（大文件不支持在线编辑）"));
     } else if (!NB.read_only) {
@@ -267,6 +405,12 @@ export function initPreviewCleanup() {
 
   $("#previewPrev")?.addEventListener("click", () => stepGallery(-1));
   $("#previewNext")?.addEventListener("click", () => stepGallery(1));
+  $("#previewCopyLink")?.addEventListener("click", async () => {
+    if (!ctx.item) return;
+    const fullUrl = location.origin + downloadUrl(ctx.item.rel_path);
+    if (await copyText(fullUrl)) toast("下载链接已复制", "success");
+    else toast("复制失败，请手动复制");
+  });
   $("#previewEdit")?.addEventListener("click", enterTextEdit);
   $("#previewCancelEdit")?.addEventListener("click", () => exitTextEdit(ctx.originalText));
   $("#previewSave")?.addEventListener("click", saveTextEdit);

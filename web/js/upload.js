@@ -18,6 +18,7 @@ const uploadState = {
   start: 0,
   activeXhrs: new Set(),
   failedItems: [],
+  autoHideTimer: null,
   getPath: () => "",
   onComplete: () => {},
 };
@@ -307,6 +308,10 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
     toast("已有上传任务进行中，请等待完成", "warning");
     return;
   }
+  if (uploadState.autoHideTimer) {
+    clearTimeout(uploadState.autoHideTimer);
+    uploadState.autoHideTimer = null;
+  }
   // 捕获上传开始时的目录快照，避免用户中途切目录导致上传串台
   const targetPath = forcedTargetPath !== null ? forcedTargetPath : uploadState.getPath();
   const relOf = (file) => (relMap && relMap.get(file)) || file.webkitRelativePath || file.name;
@@ -435,6 +440,14 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
   } else {
     $("#globalText").textContent = "上传完成";
     toast("上传完成", "success");
+    uploadState.autoHideTimer = setTimeout(() => {
+      uploadState.autoHideTimer = null;
+      if (uploadState.running) return;
+      $("#uploadPanel")?.classList.add("hidden");
+      const list = $("#uploadList");
+      if (list) list.innerHTML = "";
+      uploadState.rows = [];
+    }, 1800);
   }
   $("#uploadCount").classList.add("hidden");
   uploadState.stopped = false;
