@@ -270,10 +270,10 @@ tbody tr:hover { background: var(--surface-2); }
   pointer-events: auto;
   animation: toastIn 0.16s ease;
 }
-.toast.error { color: var(--danger); border-left-width: 4px; border-left-color: var(--danger); }
-.toast.success { color: var(--success); border-left-width: 4px; border-left-color: var(--success); }
-.toast.warning { color: var(--warning); border-left-width: 4px; border-left-color: var(--warning); }
-.toast.info { color: var(--primary); border-left-width: 4px; border-left-color: var(--primary); }
+.toast.error { color: var(--danger); }
+.toast.success { color: var(--success); }
+.toast.warning { color: var(--warning); }
+.toast.info { color: var(--primary); }
 .toast.hide { opacity: 0; transform: translateY(-6px); transition: all 0.2s; }
 
 .lock-screen {
