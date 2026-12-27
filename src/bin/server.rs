@@ -220,8 +220,17 @@ async fn main() {
         println!(" 配置文件：{}", config::config_path(&data_dir).display());
         println!(" 日志文件：{}", state.log.file_path().display());
         println!(" 访问地址：");
-        for url in state.local_urls() {
-            println!("   {url}");
+        for item in state.local_url_entries() {
+            let tag = if item.is_primary {
+                " [推荐]"
+            } else if item.is_loopback {
+                " [本机]"
+            } else if item.is_virtual {
+                " [虚拟]"
+            } else {
+                ""
+            };
+            println!("   {}  ({}){}", item.url, item.name, tag);
         }
         println!("{}", "-".repeat(64));
         println!(" 按 Ctrl+C 停止服务");

@@ -178,9 +178,64 @@ pub struct ServerControl {
     pub join: Option<tokio::task::JoinHandle<()>>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct UrlEntry {
+    pub url: String,
+    pub ip: String,
+    pub name: String,
+    pub is_virtual: bool,
+    pub is_primary: bool,
+    pub is_loopback: bool,
+}
+
+fn is_virtual_interface(name: &str, ip: Ipv4Addr) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let virtual_keywords = [
+        "vmware",
+        "vmnet",
+        "virtualbox",
+        "vbox",
+        "hyper-v",
+        "vethernet",
+        "wsl",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "tailscale",
+        "zerotier",
+        "utun",
+        "tun",
+        "tap",
+        "clash",
+        "mihomo",
+        "sing-box",
+        "singbox",
+        "wireguard",
+        "hamachi",
+        "radmin",
+        "npcap",
+        "loopback",
+        "bluetooth",
+        "蓝牙",
+        "teredo",
+        "isatap",
+        "local area connection*",
+        "本地连接*",
+    ];
+    if virtual_keywords.iter().any(|kw| lower.contains(kw)) {
+        return true;
+    }
+    if lower == "wg" || lower.starts_with("wg0") || lower.starts_with("wg1") {
+        return true;
+    }
+    // Windows 移动热点默认网关 IP
+    ip == Ipv4Addr::new(192, 168, 137, 1)
+}
+
 pub type SharedState = Arc<AppState>;
 type LockCallback = Arc<dyn Fn(bool) + Send + Sync>;
-type UrlsCacheEntry = (Instant, u16, bool, Vec<String>);
+type UrlsCacheEntry = (Instant, u16, bool, Vec<UrlEntry>);
 
 pub struct AppState {
     pub data_dir: PathBuf,
@@ -231,6 +286,7 @@ pub struct Snapshot {
     pub login_block_minutes: u32,
     pub locked: bool,
     pub urls: Vec<String>,
+    pub url_items: Vec<UrlEntry>,
     pub stats: StatsView,
     pub disk_total: Option<u64>,
     pub disk_free: Option<u64>,
@@ -392,7 +448,7 @@ impl AppState {
         }
     }
 
-    pub fn local_urls(&self) -> Vec<String> {
+    pub fn local_url_entries(&self) -> Vec<UrlEntry> {
         if !self.running.load(Ordering::Relaxed) {
             return Vec::new();
         }
@@ -403,37 +459,109 @@ impl AppState {
         let bind_lan = self.bound_bind_lan.load(Ordering::Relaxed);
         let now = Instant::now();
         if let Ok(guard) = self.urls_cache.lock() {
-            if let Some((stamp, cached_port, cached_lan, urls)) = guard.as_ref() {
+            if let Some((stamp, cached_port, cached_lan, items)) = guard.as_ref() {
                 if *cached_port == port
                     && *cached_lan == bind_lan
                     && now.duration_since(*stamp) < Duration::from_secs(5)
                 {
-                    return urls.clone();
+                    return items.clone();
                 }
             }
         }
-        let mut ips: Vec<String> = vec!["127.0.0.1".to_string()];
+        let mut items: Vec<UrlEntry> = Vec::new();
+        let mut seen_ips = std::collections::HashSet::new();
+
         if bind_lan {
-            if let Ok(list) = local_ip_address::list_afinet_netifas() {
-                for (_name, ip) in list {
-                    if let IpAddr::V4(v4) = ip {
-                        if !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() {
-                            ips.push(v4.to_string());
-                        }
+            let primary_ip = local_ip_address::local_ip()
+                .ok()
+                .and_then(|ip| match ip {
+                    IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() => {
+                        Some(v4)
                     }
+                    _ => None,
+                });
+            if let Ok(list) = local_ip_address::list_afinet_netifas() {
+                for (name, ip) in list {
+                    let IpAddr::V4(v4) = ip else { continue };
+                    if v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() {
+                        continue;
+                    }
+                    if !seen_ips.insert(v4) {
+                        continue;
+                    }
+                    let ip_str = v4.to_string();
+                    let is_primary = primary_ip == Some(v4);
+                    let clean_name = name.trim().to_string();
+                    let is_virtual = !is_primary && is_virtual_interface(&clean_name, v4);
+                    items.push(UrlEntry {
+                        url: format!("http://{ip_str}:{port}"),
+                        ip: ip_str,
+                        name: if clean_name.is_empty() {
+                            "局域网".to_string()
+                        } else {
+                            clean_name
+                        },
+                        is_virtual,
+                        is_primary,
+                        is_loopback: false,
+                    });
+                }
+            }
+            // 若网卡列表未能包含默认出口 IP，补充一条推荐项
+            if let Some(pv4) = primary_ip {
+                if seen_ips.insert(pv4) {
+                    let ip_str = pv4.to_string();
+                    items.push(UrlEntry {
+                        url: format!("http://{ip_str}:{port}"),
+                        ip: ip_str,
+                        name: "默认网卡".to_string(),
+                        is_virtual: false,
+                        is_primary: true,
+                        is_loopback: false,
+                    });
                 }
             }
         }
-        ips.sort();
-        ips.dedup();
-        let urls: Vec<String> = ips
-            .into_iter()
-            .map(|ip| format!("http://{ip}:{port}"))
-            .collect();
+
+        items.push(UrlEntry {
+            url: format!("http://127.0.0.1:{port}"),
+            ip: "127.0.0.1".to_string(),
+            name: "本机回环".to_string(),
+            is_virtual: false,
+            is_primary: !bind_lan,
+            is_loopback: true,
+        });
+
+        // 排序：推荐出口 > 其他物理网卡 > 本机回环 > 虚拟/VPN网卡
+        items.sort_by(|a, b| {
+            let rank = |e: &UrlEntry| -> u8 {
+                if e.is_primary {
+                    0
+                } else if !e.is_loopback && !e.is_virtual {
+                    1
+                } else if e.is_loopback {
+                    2
+                } else {
+                    3
+                }
+            };
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.ip.cmp(&b.ip))
+        });
+
         if let Ok(mut guard) = self.urls_cache.lock() {
-            *guard = Some((now, port, bind_lan, urls.clone()));
+            *guard = Some((now, port, bind_lan, items.clone()));
         }
-        urls
+        items
+    }
+
+    pub fn local_urls(&self) -> Vec<String> {
+        self.local_url_entries()
+            .into_iter()
+            .map(|e| e.url)
+            .collect()
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -469,6 +597,7 @@ impl AppState {
             max_login_failures: cfg.max_login_failures,
             login_block_minutes: cfg.login_block_minutes,
             locked: self.is_locked(),
+            url_items: self.local_url_entries(),
             urls: self.local_urls(),
             stats: self.stats.view(),
             disk_total,
@@ -720,5 +849,37 @@ impl AppState {
         let dir = self.tmp_dir();
         let _ = std::fs::create_dir_all(&dir);
         dir
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn virtual_interface_detection() {
+        assert!(!is_virtual_interface("WLAN", Ipv4Addr::new(192, 168, 1, 20)));
+        assert!(!is_virtual_interface("以太网", Ipv4Addr::new(10, 0, 0, 5)));
+        assert!(!is_virtual_interface("eth0", Ipv4Addr::new(192, 168, 100, 3)));
+        assert!(is_virtual_interface(
+            "VMware Network Adapter VMnet8",
+            Ipv4Addr::new(192, 168, 92, 1)
+        ));
+        assert!(is_virtual_interface(
+            "vEthernet (WSL)",
+            Ipv4Addr::new(172, 18, 0, 1)
+        ));
+        assert!(is_virtual_interface(
+            "docker0",
+            Ipv4Addr::new(172, 17, 0, 1)
+        ));
+        assert!(is_virtual_interface(
+            "本地连接* 10",
+            Ipv4Addr::new(192, 168, 137, 1)
+        ));
+        assert!(is_virtual_interface(
+            "Tailscale",
+            Ipv4Addr::new(100, 64, 0, 1)
+        ));
     }
 }

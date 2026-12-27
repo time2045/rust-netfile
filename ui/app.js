@@ -22,6 +22,7 @@ let settingsDirty = false;
 let nginxText = "";
 let confirmResolver = null;
 let lastUrlsKey = null;
+let showAllUrls = false;
 
 const logsState = { kind: "access", page: 1, totalPages: 1, total: 0, timer: null };
 const recycleState = { entries: [], selected: new Set(), days: 30 };
@@ -254,29 +255,72 @@ function renderClients(clients) {
   }
 }
 
+function getUrlItems() {
+  if (Array.isArray(snapshot.url_items)) return snapshot.url_items;
+  return (snapshot.urls || []).map((url) => ({
+    url,
+    ip: "",
+    name: url.includes("127.0.0.1") ? "本机回环" : "局域网",
+    is_virtual: false,
+    is_primary: false,
+    is_loopback: url.includes("127.0.0.1"),
+  }));
+}
+
 function renderUrls() {
-  const urls = snapshot.urls || [];
-  const key = urls.join("|");
+  const allItems = getUrlItems();
+  const key = (showAllUrls ? "1|" : "0|") + allItems.map((i) => `${i.url}:${i.name}:${i.is_primary ? 1 : 0}:${i.is_virtual ? 1 : 0}`).join("|");
   if (key === lastUrlsKey) return;
   lastUrlsKey = key;
   const list = $("#urlList");
   list.innerHTML = "";
-  if (!urls.length) {
+  if (!allItems.length) {
     const span = document.createElement("span");
     span.className = "muted";
     span.textContent = "服务未运行";
     list.appendChild(span);
   } else {
-    for (const url of urls) {
+    const mainItems = allItems.filter((i) => !i.is_virtual);
+    const virtualItems = allItems.filter((i) => i.is_virtual);
+    const visible = showAllUrls || !mainItems.length ? allItems : mainItems;
+
+    for (const item of visible) {
+      const url = item.url;
       const row = document.createElement("div");
-      row.className = "url-row";
+      row.className = "url-row" + (item.is_virtual ? " is-virtual" : "");
+
+      const info = document.createElement("div");
+      info.className = "url-info";
+
       const open = document.createElement("button");
       open.className = "url-link";
       open.textContent = url;
-      open.title = "在浏览器中打开";
+      open.title = `在浏览器中打开（${item.name}）`;
       open.addEventListener("click", async () => {
         try { await invoke("open_url", { url }); } catch (err) { toast(errText(err)); }
       });
+
+      const meta = document.createElement("div");
+      meta.className = "url-meta";
+      const iface = document.createElement("span");
+      iface.className = "url-iface";
+      iface.textContent = item.name || "网卡";
+      iface.title = item.name || "";
+      meta.appendChild(iface);
+      if (item.is_primary && !item.is_loopback) {
+        const tag = document.createElement("span");
+        tag.className = "url-tag primary";
+        tag.textContent = "推荐";
+        meta.appendChild(tag);
+      } else if (item.is_virtual) {
+        const tag = document.createElement("span");
+        tag.className = "url-tag";
+        tag.textContent = "虚拟";
+        meta.appendChild(tag);
+      }
+
+      info.append(open, meta);
+
       const qr = document.createElement("button");
       qr.className = "url-copy";
       qr.textContent = "二维码";
@@ -288,12 +332,27 @@ function renderUrls() {
         if (await copyText(url)) toast("地址已复制", "success");
         else toast("复制失败，请手动选择");
       });
-      row.append(open, qr, copy);
+      row.append(info, qr, copy);
       list.appendChild(row);
     }
+
+    if (virtualItems.length && mainItems.length) {
+      const toggle = document.createElement("button");
+      toggle.className = "url-toggle";
+      toggle.type = "button";
+      toggle.textContent = showAllUrls
+        ? `收起虚拟/其他网卡（${virtualItems.length}）`
+        : `显示虚拟/其他网卡（${virtualItems.length}）`;
+      toggle.addEventListener("click", () => {
+        showAllUrls = !showAllUrls;
+        lastUrlsKey = null;
+        renderUrls();
+      });
+      list.appendChild(toggle);
+    }
   }
-  $("#urlHint").textContent = urls.length
-    ? "局域网设备使用上述地址访问；Web 页只提供文件操作。"
+  $("#urlHint").textContent = allItems.length
+    ? "优先使用标有「推荐」的地址给局域网设备访问；Web 页仅提供文件操作。"
     : "启动服务后可在此复制访问地址。";
 }
 
@@ -932,7 +991,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.3.0",
+  version: "1.3.2",
   shares: [
     { id: "a1b2c3d4e5f6", name: "产品手册.pdf", rel_path: "资料/产品手册.pdf", is_dir: false, created_time: "2026-12-24 10:00:00", expires_time: "2026-12-25 10:00:00", max_downloads: 5, downloads: 1, has_code: true, expired: false, exhausted: false, note: "客户预览" },
   ],
@@ -965,7 +1024,13 @@ function demoSnapshot() {
     max_login_failures: demo.maxLoginFailures,
     login_block_minutes: demo.loginBlockMinutes,
     locked: demo.locked,
-    urls: demo.running ? ["http://127.0.0.1:" + demo.port, "http://192.168.1.20:" + demo.port] : [],
+    urls: demo.running ? ["http://192.168.1.20:" + demo.port, "http://127.0.0.1:" + demo.port] : [],
+    url_items: demo.running ? [
+      { url: "http://192.168.1.20:" + demo.port, ip: "192.168.1.20", name: "WLAN", is_virtual: false, is_primary: true, is_loopback: false },
+      { url: "http://127.0.0.1:" + demo.port, ip: "127.0.0.1", name: "本机回环", is_virtual: false, is_primary: false, is_loopback: true },
+      { url: "http://172.18.0.1:" + demo.port, ip: "172.18.0.1", name: "vEthernet (WSL)", is_virtual: true, is_primary: false, is_loopback: false },
+      { url: "http://192.168.137.1:" + demo.port, ip: "192.168.137.1", name: "本地连接* 10", is_virtual: true, is_primary: false, is_loopback: false },
+    ] : [],
     stats: {
       uptime_secs: demo.running ? 3725 : 0,
       upload_bytes: 104857600,
