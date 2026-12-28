@@ -126,7 +126,7 @@ export function initSpeedTest() {
         xhr.onerror = () => { clearTimeout(timer); done(false); };
         xhr.onabort = () => { clearTimeout(timer); done(false); };
         xhr.open("POST", rootUrl("/api/speed/up"));
-        xhr.setRequestHeader("X-CSRF-Token", readCookie("nb_csrf") || "");
+        xhr.setRequestHeader("X-CSRF-Token", readCookie("netfile_csrf") || "");
         xhr.send(blob);
       });
       if (ok) sent += blob.size;

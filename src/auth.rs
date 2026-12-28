@@ -13,8 +13,8 @@ use subtle::ConstantTimeEq;
 
 type HmacSha256 = Hmac<Sha256>;
 
-pub const SESSION_COOKIE: &str = "nb_session";
-pub const CSRF_COOKIE: &str = "nb_csrf";
+pub const SESSION_COOKIE: &str = "netfile_session";
+pub const CSRF_COOKIE: &str = "netfile_csrf";
 pub const CSRF_HEADER: &str = "x-csrf-token";
 
 pub fn hash_password(password: &str) -> Result<String, String> {

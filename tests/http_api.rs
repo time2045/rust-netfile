@@ -1,8 +1,8 @@
-use nb_file_manager::auth;
-use nb_file_manager::config::{self, AppConfig};
-use nb_file_manager::logging::LogStore;
-use nb_file_manager::recycle;
-use nb_file_manager::state::AppState;
+use netfile::auth;
+use netfile::config::{self, AppConfig};
+use netfile::logging::LogStore;
+use netfile::recycle;
+use netfile::state::AppState;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -133,7 +133,7 @@ async fn auth_csrf_rate_limit_and_lock() {
     // 2. 静态资源不应下发 CSRF Cookie（避免并发覆盖）
     let st = send_http(port, "GET", "/static/js/core.js", &[], &[]).await;
     assert_eq!(st.status, 200);
-    assert!(!st.cookies().contains_key("nb_csrf"));
+    assert!(!st.cookies().contains_key("netfile_csrf"));
     let etag = st.header("etag").expect("static etag").to_string();
     let st304 = send_http(
         port,
@@ -150,7 +150,7 @@ async fn auth_csrf_rate_limit_and_lock() {
     assert_eq!(ping.status, 200);
     let csrf = ping
         .cookies()
-        .get("nb_csrf")
+        .get("netfile_csrf")
         .cloned()
         .expect("csrf cookie from ping");
 
@@ -166,7 +166,7 @@ async fn auth_csrf_rate_limit_and_lock() {
     assert_eq!(bad_csrf.status, 403);
 
     // 5. 连续密码错误触发 429 限流
-    let cookie_hdr = format!("nb_csrf={csrf}");
+    let cookie_hdr = format!("netfile_csrf={csrf}");
     for i in 0..3 {
         let resp = send_http(
             port,
@@ -188,7 +188,7 @@ async fn auth_csrf_rate_limit_and_lock() {
     }
     state.limiter.reset("127.0.0.1");
 
-    // 6. 正确密码登录成功并下发 nb_session
+    // 6. 正确密码登录成功并下发 netfile_session
     let ok = send_http(
         port,
         "POST",
@@ -204,10 +204,10 @@ async fn auth_csrf_rate_limit_and_lock() {
     assert_eq!(ok.status, 200);
     let session = ok
         .cookies()
-        .get("nb_session")
+        .get("netfile_session")
         .cloned()
         .expect("session cookie");
-    let authed_cookie = format!("nb_csrf={csrf}; nb_session={session}");
+    let authed_cookie = format!("netfile_csrf={csrf}; netfile_session={session}");
 
     // 7. 登录后访问 /api/list 成功
     let list = send_http(
@@ -252,8 +252,8 @@ async fn upload_download_range_304_zip_and_recycle() {
     let (state, port, base) = start_test_server(None).await;
 
     let ping = send_http(port, "GET", "/api/ping", &[], &[]).await;
-    let csrf = ping.cookies().get("nb_csrf").cloned().unwrap();
-    let cookie = format!("nb_csrf={csrf}");
+    let csrf = ping.cookies().get("netfile_csrf").cloned().unwrap();
+    let cookie = format!("netfile_csrf={csrf}");
 
     // 1. 新建文件夹
     let mk = send_http(
@@ -493,8 +493,8 @@ async fn read_only_text_edit_notes_pdf_and_zip_extract() {
     }
 
     let ping = send_http(port, "GET", "/api/ping", &[], &[]).await;
-    let csrf = ping.cookies().get("nb_csrf").cloned().unwrap();
-    let cookie = format!("nb_csrf={csrf}");
+    let csrf = ping.cookies().get("netfile_csrf").cloned().unwrap();
+    let cookie = format!("netfile_csrf={csrf}");
 
     // 1. 文本在线编辑保存
     let save = send_http(
@@ -677,8 +677,8 @@ async fn shares_mkfile_stat_zip_entry_kind_folders_and_guest_isolation() {
     state.replace_config(cfg);
 
     let ping = send_http(port, "GET", "/api/ping", &[], &[]).await;
-    let csrf = ping.cookies().get("nb_csrf").cloned().unwrap();
-    let base_cookie = format!("nb_csrf={csrf}");
+    let csrf = ping.cookies().get("netfile_csrf").cloned().unwrap();
+    let base_cookie = format!("netfile_csrf={csrf}");
 
     // 1. 管理员登录
     let admin_login = send_http(
@@ -695,8 +695,8 @@ async fn shares_mkfile_stat_zip_entry_kind_folders_and_guest_isolation() {
     .await;
     assert_eq!(admin_login.status, 200);
     assert_eq!(admin_login.json()["role"], "admin");
-    let admin_session = admin_login.cookies().get("nb_session").cloned().unwrap();
-    let admin_cookie = format!("nb_csrf={csrf}; nb_session={admin_session}");
+    let admin_session = admin_login.cookies().get("netfile_session").cloned().unwrap();
+    let admin_cookie = format!("netfile_csrf={csrf}; netfile_session={admin_session}");
 
     // 2. /api/folders 按升序输出且 exclude_json 支持含逗号目录名
     let folders = send_http(
@@ -882,8 +882,8 @@ async fn shares_mkfile_stat_zip_entry_kind_folders_and_guest_isolation() {
     .await;
     assert_eq!(guest_login.status, 200);
     assert_eq!(guest_login.json()["role"], "guest");
-    let guest_session = guest_login.cookies().get("nb_session").cloned().unwrap();
-    let guest_cookie = format!("nb_csrf={csrf}; nb_session={guest_session}");
+    let guest_session = guest_login.cookies().get("netfile_session").cloned().unwrap();
+    let guest_cookie = format!("netfile_csrf={csrf}; netfile_session={guest_session}");
 
     let glist = send_http(port, "GET", "/api/list", &[("Cookie", &guest_cookie)], &[]).await;
     assert_eq!(glist.status, 200);

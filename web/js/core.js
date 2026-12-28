@@ -125,7 +125,7 @@ export async function api(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   let body = opts.body;
   if (method !== "GET" && method !== "HEAD") {
-    headers["X-CSRF-Token"] = readCookie("nb_csrf") || "";
+    headers["X-CSRF-Token"] = readCookie("netfile_csrf") || "";
   }
   if (body !== undefined && body !== null && typeof body === "object" &&
       !(body instanceof Blob) && !(body instanceof FormData) && !(body instanceof ArrayBuffer)) {
@@ -283,7 +283,7 @@ export function startRouter() {
 
 export function showView(_name) {
   $("#filesView")?.classList.remove("hidden");
-  document.title = "NB 文件管理器";
+  document.title = "NetFile";
 }
 
 export function initTheme() {

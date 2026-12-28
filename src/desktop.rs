@@ -28,7 +28,7 @@ pub fn is_exiting() -> bool {
 fn show_error(message: &str) {
     let _ = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("NB 文件管理器")
+        .set_title("NetFile")
         .set_description(message)
         .show();
 }
@@ -178,7 +178,7 @@ pub fn setup(app: &AppHandle, state: SharedState) -> Result<(), String> {
     let menu_state = state.clone();
     TrayIconBuilder::with_id("main")
         .icon(icon)
-        .tooltip("NB 文件管理器")
+        .tooltip("NetFile")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -543,7 +543,7 @@ pub fn get_auto_launch() -> bool {
                 "query",
                 r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
                 "/v",
-                "NBFileManager",
+                "NetFile",
             ])
             .output()
             .map(|o| o.status.success())
@@ -568,7 +568,7 @@ pub fn set_auto_launch(enabled: bool) -> Result<bool, String> {
                     "add",
                     key,
                     "/v",
-                    "NBFileManager",
+                    "NetFile",
                     "/t",
                     "REG_SZ",
                     "/d",
@@ -582,6 +582,9 @@ pub fn set_auto_launch(enabled: bool) -> Result<bool, String> {
             }
             Ok(true)
         } else {
+            let _ = reg_command()
+                .args(["delete", key, "/v", "NetFile", "/f"])
+                .output();
             let _ = reg_command()
                 .args(["delete", key, "/v", "NBFileManager", "/f"])
                 .output();

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet('Release', 'Debug', 'Test')][string]$Mode = 'Release',
     [string]$TargetDir = ''
 )
@@ -26,14 +26,14 @@ try {
         $dist = Join-Path $Root 'dist'
         New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
-        $desktop = Join-Path $TargetDir "$profile/nb-file-manager.exe"
+        $desktop = Join-Path $TargetDir "$profile/netfile.exe"
         if (-not (Test-Path -LiteralPath $desktop)) { throw "未找到桌面端产物：$desktop" }
-        Copy-Item -LiteralPath $desktop -Destination (Join-Path $dist 'nb-file-manager.exe') -Force
+        Copy-Item -LiteralPath $desktop -Destination (Join-Path $dist 'netfile.exe') -Force
 
         $versionLine = Select-String -Path (Join-Path $Root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
         if ($versionLine.Matches.Count -gt 0) {
             $version = $versionLine.Matches[0].Groups[1].Value
-            Copy-Item -LiteralPath $desktop -Destination (Join-Path $dist "NB-File-Manager-v$version.exe") -Force
+            Copy-Item -LiteralPath $desktop -Destination (Join-Path $dist "NetFile-v$version.exe") -Force
         }
 
         $loader = Join-Path $TargetDir "$profile/WebView2Loader.dll"
@@ -41,15 +41,15 @@ try {
             Write-Warning '检测到 WebView2Loader.dll。GitHub Actions 构建应静态链接该库；本地产物如需分发请确认系统已安装 WebView2 Runtime。'
         }
 
-        & cargo build --release --locked --no-default-features --bin nb-file-server
+        & cargo build --release --locked --no-default-features --bin netfile-server
         if ($LASTEXITCODE -ne 0) { throw "Cargo (headless) exited with code $LASTEXITCODE" }
-        $server = Join-Path $TargetDir 'release/nb-file-server.exe'
+        $server = Join-Path $TargetDir 'release/netfile-server.exe'
         if (Test-Path -LiteralPath $server) {
-            Copy-Item -LiteralPath $server -Destination (Join-Path $dist 'nb-file-server.exe') -Force
+            Copy-Item -LiteralPath $server -Destination (Join-Path $dist 'netfile-server.exe') -Force
         }
 
-        Write-Output "桌面端：$(Join-Path $dist 'nb-file-manager.exe')"
-        Write-Output "命令行服务：$(Join-Path $dist 'nb-file-server.exe')"
+        Write-Output "桌面端：$(Join-Path $dist 'netfile.exe')"
+        Write-Output "命令行服务：$(Join-Path $dist 'netfile-server.exe')"
     }
 } finally {
     $env:CARGO_TARGET_DIR = $oldTarget

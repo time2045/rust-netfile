@@ -41,7 +41,7 @@
     setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   });
 
-  if (version) document.getElementById("version").textContent = "NB 文件管理器 v" + version;
+  if (version) document.getElementById("version").textContent = "NetFile v" + version;
 
   function showError(message) {
     errorBox.textContent = message;
@@ -92,7 +92,7 @@
   }
 
   async function ensureCsrf() {
-    if (cookie("nb_csrf")) return;
+    if (cookie("netfile_csrf")) return;
     try {
       await fetch(root + "/api/ping", { cache: "no-store" });
     } catch (e) {}
@@ -125,7 +125,7 @@
         credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
-          "X-CSRF-Token": cookie("nb_csrf"),
+          "X-CSRF-Token": cookie("netfile_csrf"),
         },
         body: JSON.stringify({ password: value }),
       });

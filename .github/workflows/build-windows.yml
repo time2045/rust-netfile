@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nb-netfile-${{ github.ref }}
+  group: netfile-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -38,7 +38,7 @@ jobs:
       - name: Verify single-file executable and stage
         shell: pwsh
         run: |
-          $exe = "target/release/nb-file-manager.exe"
+          $exe = "target/release/netfile.exe"
           if (-not (Test-Path -LiteralPath $exe)) {
             throw "Release executable was not produced."
           }
@@ -51,14 +51,14 @@ jobs:
             throw "An unexpected WebView2Loader.dll was produced in the release directory."
           }
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item -LiteralPath $exe -Destination dist/nb-file-manager.exe
-          Get-Item -LiteralPath dist/nb-file-manager.exe | Select-Object Name, Length
+          Copy-Item -LiteralPath $exe -Destination dist/netfile.exe
+          Get-Item -LiteralPath dist/netfile.exe | Select-Object Name, Length
 
       - name: Upload Windows EXE
         uses: actions/upload-artifact@v4
         with:
-          name: nb-file-manager-windows-x64
-          path: dist/nb-file-manager.exe
+          name: netfile-windows-x64
+          path: dist/netfile.exe
           if-no-files-found: error
 
   linux:
@@ -78,20 +78,20 @@ jobs:
         run: cargo test --locked --no-default-features
 
       - name: Build headless server
-        run: cargo build --release --locked --no-default-features --bin nb-file-server
+        run: cargo build --release --locked --no-default-features --bin netfile-server
 
       - name: Stage server binary
         run: |
           set -e
           mkdir -p dist
-          cp target/release/nb-file-server dist/nb-file-server
-          ls -lh dist/nb-file-server
+          cp target/release/netfile-server dist/netfile-server
+          ls -lh dist/netfile-server
 
       - name: Upload Linux server
         uses: actions/upload-artifact@v4
         with:
-          name: nb-file-server-linux-x64
-          path: dist/nb-file-server
+          name: netfile-server-linux-x64
+          path: dist/netfile-server
           if-no-files-found: error
 
   release:
@@ -105,21 +105,21 @@ jobs:
       - name: Download Windows EXE
         uses: actions/download-artifact@v4
         with:
-          name: nb-file-manager-windows-x64
+          name: netfile-windows-x64
           path: release/windows
 
       - name: Download Linux server
         uses: actions/download-artifact@v4
         with:
-          name: nb-file-server-linux-x64
+          name: netfile-server-linux-x64
           path: release/linux
 
       - name: Prepare release files
         shell: bash
         run: |
           set -e
-          mv release/windows/nb-file-manager.exe "release/NB-File-Manager-${GITHUB_REF_NAME}.exe"
-          mv release/linux/nb-file-server "release/NB-File-Server-${GITHUB_REF_NAME}-linux-x64"
+          mv release/windows/netfile.exe "release/NetFile-${GITHUB_REF_NAME}.exe"
+          mv release/linux/netfile-server "release/NetFile-Server-${GITHUB_REF_NAME}-linux-x64"
           ls -lh release
 
       - name: Create GitHub Release
@@ -127,35 +127,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          name: NB文件管理器_${{ github.ref_name }}
+          name: NetFile ${{ github.ref_name }}
           files: |
-            release/NB-File-Manager-*.exe
-            release/NB-File-Server-*-linux-x64
+            release/NetFile-*.exe
+            release/NetFile-Server-*-linux-x64
           fail_on_unmatched_files: true
           body: |
-            NB 文件管理器 ${{ github.ref_name }}
+            NetFile ${{ github.ref_name }}
 
-            - Windows 10/11 x64 桌面单文件版：双击运行：桌面窗口管理服务器，局域网浏览器使用 Web 文件页。
-            - Linux 无界面服务：命令行启动，提供 Web 文件页，适合 NAS / 服务器部署。
-
-            说明：GitHub Releases 不支持中文资源文件名，实际下载名称为 `NB-File-Manager-${{ github.ref_name }}.exe` 与 `NB-File-Server-${{ github.ref_name }}-linux-x64`；资源显示标签保留中文+版本号。
+            - **Windows 10/11 x64 桌面单文件版** (`NetFile-${{ github.ref_name }}.exe`)：双击运行，桌面端管理服务器，局域网浏览器使用 Web 文件页。
+            - **Linux 无界面服务** (`NetFile-Server-${{ github.ref_name }}-linux-x64`)：命令行启动，提供 Web 文件页，适合 NAS / 企业内网服务器部署。
 
             Windows 需要 WebView2 Runtime（Windows 10/11 通常已随 Edge 安装）。
-
-      - name: Set Chinese asset labels
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          release_json=$(gh api "repos/${{ github.repository }}/releases/tags/${{ github.ref_name }}")
-          exe_id=$(echo "$release_json" | jq -r '.assets[] | select(.name | endswith(".exe")) | .id' | head -n 1)
-          linux_id=$(echo "$release_json" | jq -r '.assets[] | select(.name | contains("linux-x64")) | .id' | head -n 1)
-          if [ -n "$exe_id" ] && [ "$exe_id" != "null" ]; then
-            gh api -X PATCH "repos/${{ github.repository }}/releases/assets/$exe_id" \
-              -f "label=NB文件管理器_${{ github.ref_name }}.exe" > /dev/null
-          fi
-          if [ -n "$linux_id" ] && [ "$linux_id" != "null" ]; then
-            gh api -X PATCH "repos/${{ github.repository }}/releases/assets/$linux_id" \
-              -f "label=NB文件服务器_${{ github.ref_name }}_linux-x64" > /dev/null
-          fi
