@@ -90,6 +90,36 @@ fn paginate_deque_rev<T: Clone>(
     (items, total, total_pages, page)
 }
 
+fn paginate_refs_rev<T: Clone>(
+    refs: &[&T],
+    page: usize,
+    page_size: usize,
+) -> (Vec<T>, usize, usize, usize) {
+    let total = refs.len();
+    let page_size = page_size.clamp(1, 1000);
+    let total_pages = total.div_ceil(page_size).max(1);
+    let page = page.clamp(1, total_pages);
+    let start = (page - 1) * page_size;
+    let end = (start + page_size).min(total);
+    let items = refs[start..end].iter().map(|item| (*item).clone()).collect();
+    (items, total, total_pages, page)
+}
+
+fn access_matches(entry: &AccessEntry, needle: &str) -> bool {
+    entry.ip.to_ascii_lowercase().contains(needle)
+        || entry.method.to_ascii_lowercase().contains(needle)
+        || entry.path.to_lowercase().contains(needle)
+        || entry.status.to_string().contains(needle)
+        || entry.time.contains(needle)
+}
+
+fn audit_matches(entry: &AuditEntry, needle: &str) -> bool {
+    entry.ip.to_ascii_lowercase().contains(needle)
+        || entry.name.to_lowercase().contains(needle)
+        || entry.result.to_lowercase().contains(needle)
+        || entry.time.contains(needle)
+}
+
 impl LogStore {
     pub fn new(data_dir: &Path) -> Self {
         let logs_dir = data_dir.join(crate::config::LOGS_DIR);
@@ -211,11 +241,30 @@ impl LogStore {
     }
 
     pub fn access_page(&self, page: usize, page_size: usize) -> LogPage<AccessEntry> {
+        self.access_page_filtered(page, page_size, "")
+    }
+
+    pub fn access_page_filtered(
+        &self,
+        page: usize,
+        page_size: usize,
+        query: &str,
+    ) -> LogPage<AccessEntry> {
         let guard = match self.access.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         };
-        let (items, total, total_pages, page) = paginate_deque_rev(&guard, page, page_size);
+        let needle = query.trim().to_lowercase();
+        let (items, total, total_pages, page) = if needle.is_empty() {
+            paginate_deque_rev(&guard, page, page_size)
+        } else {
+            let matched: Vec<&AccessEntry> = guard
+                .iter()
+                .rev()
+                .filter(|e| access_matches(e, &needle))
+                .collect();
+            paginate_refs_rev(&matched, page, page_size)
+        };
         LogPage {
             items,
             total,
@@ -227,6 +276,16 @@ impl LogStore {
     }
 
     pub fn audit_page(&self, kind: &str, page: usize, page_size: usize) -> LogPage<AuditEntry> {
+        self.audit_page_filtered(kind, page, page_size, "")
+    }
+
+    pub fn audit_page_filtered(
+        &self,
+        kind: &str,
+        page: usize,
+        page_size: usize,
+        query: &str,
+    ) -> LogPage<AuditEntry> {
         let target = match kind {
             "upload" => &self.upload,
             _ => &self.download,
@@ -235,7 +294,17 @@ impl LogStore {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         };
-        let (items, total, total_pages, page) = paginate_deque_rev(&guard, page, page_size);
+        let needle = query.trim().to_lowercase();
+        let (items, total, total_pages, page) = if needle.is_empty() {
+            paginate_deque_rev(&guard, page, page_size)
+        } else {
+            let matched: Vec<&AuditEntry> = guard
+                .iter()
+                .rev()
+                .filter(|e| audit_matches(e, &needle))
+                .collect();
+            paginate_refs_rev(&matched, page, page_size)
+        };
         LogPage {
             items,
             total,

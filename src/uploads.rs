@@ -36,6 +36,26 @@ pub fn meta_path(root: &Path, id: &str) -> PathBuf {
     staging_dir(root).join(format!("{id}.json"))
 }
 
+pub async fn load_meta_async(path: &Path) -> Option<UploadMeta> {
+    let text = tokio::fs::read_to_string(path).await.ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub async fn save_meta_async(path: &Path, meta: &UploadMeta) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let tmp = path.with_file_name(format!(
+        "{}.tmp",
+        path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    ));
+    let text = serde_json::to_string(meta).map_err(std::io::Error::other)?;
+    tokio::fs::write(&tmp, text).await?;
+    tokio::fs::rename(&tmp, path).await
+}
+
 pub fn load_meta(path: &Path) -> Option<UploadMeta> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()

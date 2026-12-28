@@ -24,7 +24,8 @@ let confirmResolver = null;
 let lastUrlsKey = null;
 let showAllUrls = false;
 
-const logsState = { kind: "access", page: 1, totalPages: 1, total: 0, timer: null };
+let settingsTab = "basic";
+const logsState = { kind: "access", page: 1, totalPages: 1, total: 0, query: "", timer: null, searchTimer: null };
 const recycleState = { entries: [], selected: new Set(), days: 30 };
 
 function formatSize(bytes) {
@@ -190,12 +191,21 @@ function renderSnapshot() {
     $("#statOnline").textContent = (snap.stats.online_clients || 0) + " 台";
     const total = snap.disk_total || 0;
     const free = snap.disk_free || 0;
+    const bar = $("#diskBar");
+    const diskText = $("#diskText");
     if (total > 0) {
-      $("#diskBar").style.width = Math.min(100, ((total - free) / total) * 100).toFixed(1) + "%";
-      $("#diskText").textContent = `已用 ${formatSize(total - free)} / 共 ${formatSize(total)} · 剩余 ${formatSize(free)}`;
+      const pct = Math.min(100, ((total - free) / total) * 100);
+      const lowSpace = free < 1024 * 1024 * 1024;
+      const critical = free < 512 * 1024 * 1024 || pct >= 95;
+      bar.style.width = pct.toFixed(1) + "%";
+      bar.className = critical ? "bad" : (lowSpace || pct >= 88) ? "warn" : "";
+      diskText.classList.toggle("disk-warn", critical || lowSpace);
+      diskText.textContent = `已用 ${formatSize(total - free)} / 共 ${formatSize(total)} · 剩余 ${formatSize(free)}${lowSpace ? "（空间不足预警）" : ""}`;
     } else {
-      $("#diskBar").style.width = "0%";
-      $("#diskText").textContent = "磁盘信息不可用";
+      bar.style.width = "0%";
+      bar.className = "";
+      diskText.classList.remove("disk-warn");
+      diskText.textContent = "磁盘信息不可用";
     }
     $("#kvPort").textContent = String(snap.port);
     $("#kvBind").textContent = snap.bind_lan ? "允许局域网" : "仅本机";
@@ -447,9 +457,8 @@ async function saveSettings(event) {
       return;
     }
   }
-  const button = $("#btnSaveSettings");
-  button.disabled = true;
-  button.textContent = "保存中…";
+  const buttons = $$(".js-save-settings");
+  buttons.forEach((b) => { b.disabled = true; b.textContent = "保存中…"; });
   try {
     const result = await invoke("save_settings", { settings: payload });
     snapshot = result.snapshot;
@@ -460,8 +469,7 @@ async function saveSettings(event) {
   } catch (err) {
     toast(errText(err));
   } finally {
-    button.disabled = false;
-    button.textContent = "保存设置";
+    buttons.forEach((b) => { b.disabled = false; b.textContent = "保存设置"; });
   }
 }
 
@@ -620,12 +628,23 @@ function startLogTimer() {
   }, 3000);
 }
 
+function selectSettingsTab(tab) {
+  settingsTab = tab || "basic";
+  $$("#settingsTabs button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === settingsTab);
+  });
+  $$("#pageSettings .settings-panel").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.tab !== settingsTab);
+  });
+}
+
 async function loadLogs({ silent = false } = {}) {
   try {
     const data = await invoke("get_logs", {
       kind: logsState.kind,
       page: logsState.page,
       pageSize: 50,
+      query: logsState.query,
     });
     logsState.total = data.total || 0;
     logsState.totalPages = data.total_pages || 1;
@@ -882,6 +901,10 @@ function initChrome() {
   $("#btnOpenRepo").addEventListener("click", () => withBusy($("#btnOpenRepo"), () => invoke("open_url", {
     url: "https://github.com/time2045/rust-netfile",
   })));
+  $$("#settingsTabs button").forEach((button) => {
+    button.addEventListener("click", () => selectSettingsTab(button.dataset.tab));
+  });
+  selectSettingsTab(settingsTab);
   $("#btnPickRoot").addEventListener("click", pickRoot);
   $("#settingsForm").addEventListener("submit", saveSettings);
   $("#settingsForm").addEventListener("input", () => { settingsDirty = true; });
@@ -898,6 +921,23 @@ function initChrome() {
   $$("#logKinds button").forEach((button) => {
     button.addEventListener("click", () => selectKind(button.dataset.kind));
   });
+  const logQueryEl = $("#logQuery");
+  if (logQueryEl) {
+    logQueryEl.addEventListener("input", () => {
+      logsState.query = logQueryEl.value.trim();
+      logsState.page = 1;
+      clearTimeout(logsState.searchTimer);
+      logsState.searchTimer = setTimeout(() => loadLogs(), 220);
+    });
+    logQueryEl.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        clearTimeout(logsState.searchTimer);
+        logsState.query = logQueryEl.value.trim();
+        logsState.page = 1;
+        loadLogs();
+      }
+    });
+  }
   $("#btnRefreshLogs").addEventListener("click", () => loadLogs());
   $("#btnClearLogs").addEventListener("click", async () => {
     const ok = await confirmDialog("清空访问、上传与下载日志（日志文件也会被清空）？", {
@@ -991,7 +1031,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.3.3",
+  version: "1.3.4",
   shares: [
     { id: "a1b2c3d4e5f6", name: "产品手册.pdf", rel_path: "资料/产品手册.pdf", is_dir: false, created_time: "2026-12-24 10:00:00", expires_time: "2026-12-25 10:00:00", max_downloads: 5, downloads: 1, has_code: true, expired: false, exhausted: false, note: "客户预览" },
   ],
@@ -1049,7 +1089,7 @@ function demoSnapshot() {
   };
 }
 
-function demoLogs(kind, page, pageSize) {
+function demoLogs(kind, page, pageSize, query = "") {
   const now = new Date();
   const time = (offset) => new Date(now.getTime() - offset * 1000).toLocaleString("zh-CN", { hour12: false });
   let items;
@@ -1064,6 +1104,10 @@ function demoLogs(kind, page, pageSize) {
       size: 1024 * 1024 * (i + 1) * 3, ip: "192.168.1.20",
       result: i === 4 ? "失败：超出大小限制" : "成功",
     }));
+  }
+  const needle = String(query || "").trim().toLowerCase();
+  if (needle) {
+    items = items.filter((item) => JSON.stringify(item).toLowerCase().includes(needle));
   }
   const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -1102,7 +1146,7 @@ function demoInvoke(cmd, args = {}) {
   if (cmd === "reset_guest_password") { demo.guestPassword = !!args.newPassword; demo.guestSubpath = args.guestSubpath || ""; return Promise.resolve(demoSnapshot()); }
   if (cmd === "get_shares") return Promise.resolve({ items: demo.shares });
   if (cmd === "delete_share") { demo.shares = demo.shares.filter((s) => s.id !== args.id); return Promise.resolve(true); }
-  if (cmd === "get_logs") return Promise.resolve(demoLogs(args.kind, args.page || 1, args.pageSize || 50));
+  if (cmd === "get_logs") return Promise.resolve(demoLogs(args.kind, args.page || 1, args.pageSize || 50, args.query || ""));
   if (cmd === "clear_logs") return Promise.resolve(null);
   if (cmd === "get_recycle") return Promise.resolve({ entries: demo.recycle, days: demo.recycleDays });
   if (cmd === "restore_recycle") { demo.recycle = demo.recycle.filter((e) => !args.names.includes(e.name)); return Promise.resolve({ ok: args.names.length, failures: [] }); }

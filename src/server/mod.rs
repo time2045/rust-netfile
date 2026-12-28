@@ -405,15 +405,7 @@ async fn static_file(
 ) -> Response {
     match assets::static_asset(&file) {
         Some((mime, bytes)) => {
-            use sha2::{Digest, Sha256};
-            let digest = Sha256::digest(bytes);
-            let mut tag = String::with_capacity(20);
-            tag.push('"');
-            for b in &digest[..8] {
-                use std::fmt::Write;
-                let _ = write!(tag, "{b:02x}");
-            }
-            tag.push('"');
+            let tag = format!("\"v{}-{}\"", crate::config::APP_VERSION, bytes.len());
             if let Some(inm) = headers
                 .get(header::IF_NONE_MATCH)
                 .and_then(|v| v.to_str().ok())

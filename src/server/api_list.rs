@@ -327,27 +327,23 @@ pub async fn list(
     if sort != "size" {
         let state3 = state.clone();
         let root3 = root.clone();
-        let fills: Vec<(usize, PathBuf)> = page_items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.is_dir)
-            .map(|(idx, item)| (idx, root3.join(&item.rel_path)))
-            .collect();
-        if !fills.is_empty() {
-            let sizes = tokio::task::spawn_blocking(move || {
-                fills
-                    .into_iter()
-                    .map(|(idx, path)| (idx, state3.dir_sizes.get(&path)))
-                    .collect::<Vec<_>>()
-            })
-            .await
-            .unwrap_or_default();
-            for (idx, (_count, size)) in sizes {
-                if let Some(item) = page_items.get_mut(idx) {
-                    item.size = format_size(size);
-                    item.size_bytes = Some(size);
-                }
+        let mut misses: Vec<PathBuf> = Vec::new();
+        for item in page_items.iter_mut().filter(|item| item.is_dir) {
+            let path = root3.join(&item.rel_path);
+            if let Some((_count, size)) = state3.dir_sizes.get_cached(&path) {
+                item.size = format_size(size);
+                item.size_bytes = Some(size);
+            } else if misses.len() < 8 {
+                misses.push(path);
             }
+        }
+        if !misses.is_empty() {
+            let state_bg = state.clone();
+            tokio::task::spawn_blocking(move || {
+                for path in misses {
+                    let _ = state_bg.dir_sizes.get(&path);
+                }
+            });
         }
     }
 
