@@ -2,7 +2,7 @@ use crate::config;
 use crate::config::{ConflictMode, ZipCompress};
 use crate::state::{AppState, SharedState, Snapshot};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::image::Image;
 use tauri::menu::{MenuBuilder, MenuItem};
@@ -11,7 +11,11 @@ use tauri::{AppHandle, Manager, State, Wry};
 
 static TRAY_READY: AtomicBool = AtomicBool::new(false);
 static EXITING: AtomicBool = AtomicBool::new(false);
+static WINDOW_READY: AtomicBool = AtomicBool::new(false);
+static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
 static LOCK_ITEMS: Mutex<Option<(MenuItem<Wry>, MenuItem<Wry>)>> = Mutex::new(None);
+
+const IDLE_DESTROY_SECS: u64 = 600;
 
 pub fn tray_ready() -> bool {
     TRAY_READY.load(Ordering::SeqCst)
@@ -29,20 +33,88 @@ fn show_error(message: &str) {
         .show();
 }
 
+#[cfg(windows)]
+fn set_webview_suspended(window: &tauri::WebviewWindow, suspend: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows_core::Interface;
+
+    let _ = window.with_webview(move |webview| unsafe {
+        let controller = webview.controller();
+        if let Ok(core) = controller.CoreWebView2() {
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                if suspend {
+                    let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    let _ = core3.TrySuspend(&handler);
+                } else {
+                    let _ = core3.Resume();
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn set_webview_suspended(_window: &tauri::WebviewWindow, _suspend: bool) {}
+
+fn hide_to_tray(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let _ = window.hide();
+    set_webview_suspended(window, true);
+    let gen = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(IDLE_DESTROY_SECS)).await;
+        if HIDE_GEN.load(Ordering::SeqCst) == gen && !is_exiting() {
+            if let Some(win) = app.get_webview_window("main") {
+                if !win.is_visible().unwrap_or(false) {
+                    WINDOW_READY.store(false, Ordering::SeqCst);
+                    let _ = win.destroy();
+                }
+            }
+        }
+    });
+}
+
+fn schedule_show_fallback(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        if !WINDOW_READY.load(Ordering::SeqCst) {
+            if let Some(window) = app.get_webview_window("main") {
+                WINDOW_READY.store(true, Ordering::SeqCst);
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub fn show_window(window: tauri::WebviewWindow) {
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
+    WINDOW_READY.store(true, Ordering::SeqCst);
+    set_webview_suspended(&window, false);
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
 fn show_main(app: &AppHandle) {
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+        if WINDOW_READY.load(Ordering::SeqCst) {
+            set_webview_suspended(&window, false);
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
         return;
     }
     if let Some(cfg) = app.config().app.windows.first() {
+        WINDOW_READY.store(false, Ordering::SeqCst);
         match tauri::WebviewWindowBuilder::from_config(app, cfg) {
-            Ok(builder) => match builder.build() {
-                Ok(window) => {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+            Ok(builder) => match builder.visible(false).build() {
+                Ok(_) => schedule_show_fallback(app.clone()),
                 Err(err) => show_error(&format!("重新打开管理窗口失败：{err}")),
             },
             Err(err) => show_error(&format!("重建管理窗口配置失败：{err}")),
@@ -575,7 +647,8 @@ pub fn run() {
             open_logs_dir,
             open_url,
             get_auto_launch,
-            set_auto_launch
+            set_auto_launch,
+            show_window
         ])
         .setup(move |app| {
             let state = app.state::<SharedState>().inner().clone();
@@ -584,8 +657,11 @@ pub fn run() {
             }
             if tray_ready() && std::env::args().any(|arg| arg == "--minimized") {
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.close();
+                    let _ = window.destroy();
                 }
+            } else {
+                WINDOW_READY.store(false, Ordering::SeqCst);
+                schedule_show_fallback(app.handle().clone());
             }
             if state.cfg().auto_start {
                 tauri::async_runtime::spawn(async move {
@@ -593,6 +669,16 @@ pub fn run() {
                 });
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if tray_ready() && !is_exiting() {
+                    api.prevent_close();
+                    if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
+                        hide_to_tray(window.app_handle(), &wv);
+                    }
+                }
+            }
         });
     let app = match builder.build(tauri::generate_context!()) {
         Ok(app) => app,

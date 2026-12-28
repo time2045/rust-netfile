@@ -209,9 +209,16 @@ function renderSnapshot() {
     }
     $("#kvPort").textContent = String(snap.port);
     $("#kvBind").textContent = snap.bind_lan ? "允许局域网" : "仅本机";
-    $("#pathRoot").textContent = snap.root_dir;
-    $("#pathData").textContent = snap.data_dir;
-    $("#pathLog").textContent = snap.log_path;
+    const setPath = (sel, val) => {
+      const node = $(sel);
+      if (!node) return;
+      node.textContent = val || "—";
+      node.title = val ? val + "（点击复制）" : "";
+      node.classList.toggle("copyable", !!val);
+    };
+    setPath("#pathRoot", snap.root_dir);
+    setPath("#pathData", snap.data_dir);
+    setPath("#pathLog", snap.log_path);
     $("#lastError").textContent = snap.last_server_error || "无";
     $("#ovAdminPwd").textContent = snap.has_password ? "已设置" : "未设置（匿名可访问）";
     $("#ovGuestPwd").textContent = snap.has_guest_password
@@ -408,6 +415,7 @@ function fillSettings() {
   $("#setBlockMinutes").value = snap.login_block_minutes;
   $("#setAutoStart").checked = !!snap.auto_start;
   $("#setReadOnly").checked = !!snap.read_only;
+  syncCustomSelects();
   $("#pwdState").textContent = snap.has_password ? "已设置" : "未设置（可匿名访问）";
   $("#guestSubpath").value = snap.guest_subpath || "";
   $("#guestPwdState").textContent = snap.has_guest_password
@@ -855,7 +863,136 @@ async function recycleAction(kind) {
   }
 }
 
+let activeSelect = null;
+const customSelects = [];
+
+function closeCustomSelect() {
+  if (!activeSelect) return;
+  activeSelect.wrap.classList.remove("open");
+  activeSelect.menu.classList.add("hidden");
+  activeSelect = null;
+}
+
+function syncCustomSelects() {
+  for (const cs of customSelects) cs.sync();
+}
+
+function enhanceSelect(select) {
+  if (!select || select.dataset.enhanced) return;
+  select.dataset.enhanced = "1";
+  select.classList.add("hidden");
+  const wrap = document.createElement("div");
+  wrap.className = "cselect";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "cselect-btn";
+  const label = document.createElement("span");
+  label.className = "cselect-label";
+  const caret = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  caret.setAttribute("class", "cselect-caret");
+  caret.setAttribute("viewBox", "0 0 24 24");
+  caret.setAttribute("fill", "none");
+  caret.setAttribute("stroke", "currentColor");
+  caret.setAttribute("stroke-width", "2");
+  caret.setAttribute("stroke-linecap", "round");
+  caret.setAttribute("stroke-linejoin", "round");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "m6 9 6 6 6-6");
+  caret.appendChild(path);
+  btn.append(label, caret);
+  wrap.appendChild(btn);
+  select.parentNode.insertBefore(wrap, select.nextSibling);
+
+  const menu = document.createElement("div");
+  menu.className = "cselect-menu hidden";
+  document.body.appendChild(menu);
+
+  const sync = () => {
+    const opt = select.options[select.selectedIndex];
+    label.textContent = opt ? opt.textContent : "";
+  };
+
+  const renderMenu = () => {
+    menu.innerHTML = "";
+    for (const opt of Array.from(select.options)) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "cselect-opt" + (opt.value === select.value ? " active" : "");
+      const span = document.createElement("span");
+      span.textContent = opt.textContent;
+      item.appendChild(span);
+      if (opt.value === select.value) {
+        const chk = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        chk.setAttribute("viewBox", "0 0 24 24");
+        chk.setAttribute("fill", "none");
+        chk.setAttribute("stroke", "currentColor");
+        chk.setAttribute("stroke-width", "2.2");
+        chk.setAttribute("stroke-linecap", "round");
+        chk.setAttribute("stroke-linejoin", "round");
+        const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        p.setAttribute("d", "m5 12 5 5L20 6");
+        chk.appendChild(p);
+        item.appendChild(chk);
+      }
+      item.addEventListener("click", () => {
+        if (select.value !== opt.value) {
+          select.value = opt.value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        sync();
+        closeCustomSelect();
+        btn.focus();
+      });
+      menu.appendChild(item);
+    }
+  };
+
+  const openMenu = () => {
+    if (activeSelect && activeSelect.wrap === wrap) {
+      closeCustomSelect();
+      return;
+    }
+    closeCustomSelect();
+    renderMenu();
+    const rect = btn.getBoundingClientRect();
+    menu.style.minWidth = rect.width + "px";
+    menu.classList.remove("hidden");
+    const mh = menu.offsetHeight || 160;
+    const below = window.innerHeight - rect.bottom;
+    const top = below >= mh + 8 || below >= rect.top ? rect.bottom + 4 : Math.max(8, rect.top - mh - 4);
+    menu.style.left = Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8) + "px";
+    menu.style.top = top + "px";
+    wrap.classList.add("open");
+    activeSelect = { wrap, menu, btn };
+  };
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openMenu();
+  });
+  select.addEventListener("change", sync);
+  sync();
+  customSelects.push({ sync });
+}
+
 function initChrome() {
+  $$("select").forEach(enhanceSelect);
+  document.addEventListener("click", (e) => {
+    if (activeSelect && !activeSelect.wrap.contains(e.target) && !activeSelect.menu.contains(e.target)) {
+      closeCustomSelect();
+    }
+  });
+  window.addEventListener("resize", closeCustomSelect);
+  window.addEventListener("scroll", closeCustomSelect, true);
+  ["#pathRoot", "#pathData", "#pathLog"].forEach((sel) => {
+    const node = $(sel);
+    if (!node) return;
+    node.addEventListener("click", async () => {
+      const text = node.textContent.trim();
+      if (!text || text === "—") return;
+      if (await copyText(text)) toast("路径已复制", "success");
+    });
+  });
   $$(".nav-item").forEach((item) => {
     item.addEventListener("click", () => setPage(item.dataset.page));
   });
@@ -985,6 +1122,7 @@ function initChrome() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      closeCustomSelect();
       finishConfirm(false);
       closeQrModal();
     }
@@ -1031,7 +1169,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.3.4",
+  version: "1.3.5",
   shares: [
     { id: "a1b2c3d4e5f6", name: "产品手册.pdf", rel_path: "资料/产品手册.pdf", is_dir: false, created_time: "2026-12-24 10:00:00", expires_time: "2026-12-25 10:00:00", max_downloads: 5, downloads: 1, has_code: true, expired: false, exhausted: false, note: "客户预览" },
   ],
@@ -1164,7 +1302,14 @@ initTheme();
 initChrome();
 const initialPage = location.hash.replace(/^#/, "");
 setPage(PAGE_TITLES[initialPage] ? initialPage : "overview");
-refreshSnapshot();
+refreshSnapshot().finally(() => {
+  if (!hasTauri) return;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      invoke("show_window").catch(() => {});
+    });
+  });
+});
 setInterval(() => {
   if (currentPage === "overview" && document.visibilityState === "visible") {
     refreshSnapshot({ silent: true });

@@ -1,6 +1,6 @@
 import {
-  NB, $, $$, api, closeModal, confirmDialog, copyText, debounce, el, extensionOf, fileIcon, icon,
-  navigate, openModal, rootUrl, sleep, toast,
+  NB, $, $$, api, closeModal, confirmDialog, copyText, debounce, el, enhanceSelects, extensionOf,
+  fileIcon, icon, navigate, openModal, rootUrl, sleep, syncCustomSelects, toast,
 } from "./core.js";
 import {
   downloadUrl, initPreviewCleanup, inlineUrl, isThumbImage, openPreview, previewable,
@@ -92,6 +92,7 @@ export function applyParams(params) {
   $("#searchInput").value = state.q;
   const kindSel = $("#kindFilter");
   if (kindSel) kindSel.value = state.kind;
+  syncCustomSelects();
   renderBreadcrumbs();
   renderFavorites();
   renderSearchNotice();
@@ -629,6 +630,7 @@ function sortMark() {
   });
   const sel = $("#mobileSortSelect");
   if (sel) sel.value = state.sort;
+  syncCustomSelects();
   const orderBtn = $("#mobileSortOrder");
   if (orderBtn) orderBtn.textContent = state.order === "asc" ? "↑ 升序" : "↓ 降序";
 }
@@ -679,6 +681,7 @@ function renderPager() {
   addPage("›", state.page + 1, state.page >= state.totalPages, false);
   addPage("»", state.totalPages, state.page >= state.totalPages, false);
   pager.append(info, buttons);
+  enhanceSelects(pager);
 }
 
 function clearSearch() {
