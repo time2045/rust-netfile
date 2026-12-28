@@ -157,7 +157,7 @@ pub fn build_zip(
     task.set_total(total);
     let file = fs::File::create(zip_path).map_err(|e| format!("无法创建临时压缩包：{e}"))?;
     let mut writer = ZipWriter::new(file);
-    let mut buffer = vec![0u8; 256 * 1024];
+    let mut buffer = vec![0u8; 64 * 1024];
     for entry in entries {
         if task.is_cancelled() {
             return Err("任务已取消".into());
@@ -332,7 +332,7 @@ pub fn extract_zip(zip_path: &Path, dest_dir: &Path, task: &Task) -> Result<(u64
     }
     task.set_total(total_bytes);
     fs::create_dir_all(dest_dir).map_err(|e| format!("无法创建解压目录：{e}"))?;
-    let mut buffer = vec![0u8; 256 * 1024];
+    let mut buffer = vec![0u8; 64 * 1024];
     let mut extracted_files = 0u64;
     let mut written_total = 0u64;
 

@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DIR_CACHE_TTL: Duration = Duration::from_secs(60);
-const DIR_CACHE_MAX: usize = 500;
+const DIR_CACHE_MAX: usize = 200;
 const DIR_WALK_LIMIT: u64 = 100_000;
 
 pub fn is_system_dir(name: &str) -> bool {

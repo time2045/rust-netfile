@@ -97,8 +97,7 @@ fn help_text() -> String {
     )
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cli = match parse_args(&args) {
         Ok(cli) => cli,
@@ -115,6 +114,25 @@ async fn main() {
         println!("{APP_NAME} v{}", config::APP_VERSION);
         return;
     }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(2, 4);
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("无法初始化异步运行时：{err}");
+            std::process::exit(1);
+        }
+    };
+    rt.block_on(run_server(cli));
+}
+
+async fn run_server(cli: Cli) {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()));

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-const MAX_ENTRIES: usize = 5000;
+const MAX_ENTRIES: usize = 1000;
 const LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
@@ -70,6 +70,26 @@ pub fn paginate<T: Clone>(
     (items[start..end].to_vec(), total, total_pages, page)
 }
 
+fn paginate_deque_rev<T: Clone>(
+    deque: &VecDeque<T>,
+    page: usize,
+    page_size: usize,
+) -> (Vec<T>, usize, usize, usize) {
+    let total = deque.len();
+    let page_size = page_size.clamp(1, 1000);
+    let total_pages = total.div_ceil(page_size).max(1);
+    let page = page.clamp(1, total_pages);
+    let start = (page - 1) * page_size;
+    let items = deque
+        .iter()
+        .rev()
+        .skip(start)
+        .take(page_size)
+        .cloned()
+        .collect();
+    (items, total, total_pages, page)
+}
+
 impl LogStore {
     pub fn new(data_dir: &Path) -> Self {
         let logs_dir = data_dir.join(crate::config::LOGS_DIR);
@@ -86,9 +106,9 @@ impl LogStore {
             .map(|m| m.len())
             .unwrap_or(0);
         Self {
-            access: Mutex::new(VecDeque::with_capacity(256)),
-            upload: Mutex::new(VecDeque::with_capacity(256)),
-            download: Mutex::new(VecDeque::with_capacity(256)),
+            access: Mutex::new(VecDeque::with_capacity(64)),
+            upload: Mutex::new(VecDeque::with_capacity(64)),
+            download: Mutex::new(VecDeque::with_capacity(64)),
             seq: AtomicU64::new(0),
             file: Mutex::new(file),
             written_bytes: AtomicU64::new(initial_bytes),
@@ -150,7 +170,7 @@ impl LogStore {
             if guard.len() >= MAX_ENTRIES {
                 guard.pop_front();
             }
-            guard.push_back(entry.clone());
+            guard.push_back(entry);
         }
         self.line(&format!("{ip} \"{method} {path}\" {status} {ms}ms"));
     }
@@ -191,12 +211,11 @@ impl LogStore {
     }
 
     pub fn access_page(&self, page: usize, page_size: usize) -> LogPage<AccessEntry> {
-        let mut items: Vec<AccessEntry> = match self.access.lock() {
-            Ok(g) => g.iter().cloned().collect(),
-            Err(p) => p.into_inner().iter().cloned().collect(),
+        let guard = match self.access.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
         };
-        items.reverse();
-        let (items, total, total_pages, page) = paginate(&items, page, page_size);
+        let (items, total, total_pages, page) = paginate_deque_rev(&guard, page, page_size);
         LogPage {
             items,
             total,
@@ -212,12 +231,11 @@ impl LogStore {
             "upload" => &self.upload,
             _ => &self.download,
         };
-        let mut items: Vec<AuditEntry> = match target.lock() {
-            Ok(g) => g.iter().cloned().collect(),
-            Err(p) => p.into_inner().iter().cloned().collect(),
+        let guard = match target.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
         };
-        items.reverse();
-        let (items, total, total_pages, page) = paginate(&items, page, page_size);
+        let (items, total, total_pages, page) = paginate_deque_rev(&guard, page, page_size);
         LogPage {
             items,
             total,
@@ -259,5 +277,16 @@ mod tests {
         assert_eq!(pages, 3);
         assert_eq!(current, 3);
         assert_eq!(page, vec![5]);
+    }
+
+    #[test]
+    fn deque_rev_pagination_returns_latest_first() {
+        let deque: VecDeque<i32> = [1, 2, 3, 4, 5].into_iter().collect();
+        let (p1, total, pages, current) = paginate_deque_rev(&deque, 1, 2);
+        assert_eq!((total, pages, current), (5, 3, 1));
+        assert_eq!(p1, vec![5, 4]);
+        let (p3, _, _, current) = paginate_deque_rev(&deque, 9, 2);
+        assert_eq!(current, 3);
+        assert_eq!(p3, vec![1]);
     }
 }

@@ -181,7 +181,7 @@ fn tracked_body(
     state: SharedState,
     cleanup: Option<ZipCleanup>,
 ) -> Body {
-    let inner = ReaderStream::with_capacity(file.take(length), 256 * 1024);
+    let inner = ReaderStream::with_capacity(file.take(length), 64 * 1024);
     Body::from_stream(TrackedFileStream {
         inner,
         state,
