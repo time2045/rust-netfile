@@ -34,6 +34,19 @@ fn show_main(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        return;
+    }
+    if let Some(cfg) = app.config().app.windows.first() {
+        match tauri::WebviewWindowBuilder::from_config(app, cfg) {
+            Ok(builder) => match builder.build() {
+                Ok(window) => {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                Err(err) => show_error(&format!("重新打开管理窗口失败：{err}")),
+            },
+            Err(err) => show_error(&format!("重建管理窗口配置失败：{err}")),
+        }
     }
 }
 
@@ -168,8 +181,7 @@ pub async fn reset_password(
         let hash =
             tauri::async_runtime::spawn_blocking(move || crate::auth::hash_password(&password))
                 .await
-                .map_err(|e| format!("密码处理失败：{e}"))?
-                .map_err(|e| e)?;
+                .map_err(|e| format!("密码处理失败：{e}"))??;
         cfg.password_hash = Some(hash);
         state.log.line("桌面端已重置网页访问密码");
     }
@@ -570,7 +582,7 @@ pub fn run() {
             }
             if tray_ready() && std::env::args().any(|arg| arg == "--minimized") {
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
+                    let _ = window.close();
                 }
             }
             if state.cfg().auto_start {
@@ -579,16 +591,19 @@ pub fn run() {
                 });
             }
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if tray_ready() && !is_exiting() {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
         });
-    if let Err(err) = builder.run(tauri::generate_context!()) {
-        show_error(&format!("启动界面初始化失败：{err}"));
-    }
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(err) => {
+            show_error(&format!("启动界面初始化失败：{err}"));
+            return;
+        }
+    };
+    app.run(|_app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            if tray_ready() && !is_exiting() {
+                api.prevent_exit();
+            }
+        }
+    });
 }

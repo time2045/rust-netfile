@@ -51,7 +51,7 @@ fn copy_file(src: &Path, dst: &Path, progress: Option<&Task>) -> Result<(), Stri
     let meta = fs::metadata(src).map_err(|e| format!("读取源文件失败：{e}"))?;
     let mut input = fs::File::open(src).map_err(|e| format!("打开源文件失败：{e}"))?;
     let mut output = fs::File::create(dst).map_err(|e| format!("创建目标文件失败：{e}"))?;
-    let mut buffer = vec![0u8; 256 * 1024];
+    let mut buffer = vec![0u8; 64 * 1024];
     loop {
         if progress.map(|t| t.is_cancelled()).unwrap_or(false) {
             return Err("任务已取消".into());
