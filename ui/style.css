@@ -181,7 +181,10 @@ a { color: var(--primary); }
 .url-copy:hover { color: var(--text); border-color: var(--border-strong); }
 
 .meter { height: 9px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
-.meter > span { display: block; height: 100%; width: 0; background: var(--primary); border-radius: inherit; transition: width 0.25s; }
+.meter > span { display: block; height: 100%; width: 0; background: var(--primary); border-radius: inherit; transition: width 0.25s, background 0.25s; }
+.meter > span.warn { background: var(--warning); }
+.meter > span.bad { background: var(--danger); }
+.disk-warn { color: var(--danger); font-weight: 600; }
 .kv { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 10px; margin-top: 11px; font-size: 12.5px; }
 .kv.kv-top { margin-top: 0; }
 .kv span { color: var(--text-2); }
@@ -202,7 +205,10 @@ a { color: var(--primary); }
 }
 .sub-section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
 
-input[type="text"], input[type="password"], input[type="number"], select {
+.settings-tabs { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+#settingsForm { display: flex; flex-direction: column; gap: 11px; }
+.log-search { width: 190px !important; height: 27px !important; padding: 0 9px !important; font-size: 11.5px !important; }
+input[type="text"], input[type="password"], input[type="number"], input[type="search"], select {
   width: 100%; height: 30px; padding: 0 9px;
   border: 1px solid var(--border-strong); border-radius: 7px;
   background: var(--surface-2); color: var(--text);

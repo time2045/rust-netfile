@@ -350,14 +350,16 @@ pub fn get_logs(
     kind: String,
     page: Option<usize>,
     page_size: Option<usize>,
+    query: Option<String>,
     state: State<'_, SharedState>,
 ) -> Result<serde_json::Value, String> {
     let page = page.unwrap_or(1).max(1);
     let page_size = page_size.unwrap_or(50).clamp(10, 500);
+    let q = query.unwrap_or_default();
     let value = match kind.as_str() {
-        "upload" => serde_json::to_value(state.log.audit_page("upload", page, page_size)),
-        "download" => serde_json::to_value(state.log.audit_page("download", page, page_size)),
-        _ => serde_json::to_value(state.log.access_page(page, page_size)),
+        "upload" => serde_json::to_value(state.log.audit_page_filtered("upload", page, page_size, &q)),
+        "download" => serde_json::to_value(state.log.audit_page_filtered("download", page, page_size, &q)),
+        _ => serde_json::to_value(state.log.access_page_filtered(page, page_size, &q)),
     }
     .map_err(|e| format!("序列化日志失败：{e}"))?;
     Ok(value)

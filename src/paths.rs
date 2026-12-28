@@ -336,6 +336,19 @@ impl DirSizeCache {
         }
     }
 
+    pub fn get_cached(&self, path: &Path) -> Option<(u64, u64)> {
+        let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+        let now = Instant::now();
+        if let Ok(guard) = self.inner.lock() {
+            if let Some(hit) = guard.get(path) {
+                if now.duration_since(hit.stamp) < DIR_CACHE_TTL && hit.mtime == mtime {
+                    return Some((hit.count, hit.size));
+                }
+            }
+        }
+        None
+    }
+
     pub fn get(&self, path: &Path) -> (u64, u64) {
         let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
         let now = Instant::now();

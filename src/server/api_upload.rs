@@ -6,7 +6,7 @@ use crate::recycle;
 use crate::server::{get_str, json_value, shared};
 use crate::state::SharedState;
 use crate::uploads::{
-    load_meta, meta_matches, meta_path, part_path, save_meta, valid_id, UploadMeta,
+    load_meta_async, meta_matches, meta_path, part_path, save_meta_async, valid_id, UploadMeta,
 };
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Query, Request, State};
@@ -20,6 +20,7 @@ use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
 const MAX_CHUNK_BYTES: u64 = 64 * 1024 * 1024;
+const DISK_RESERVE_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Deserialize, Default)]
 pub struct UploadQuery {
@@ -71,7 +72,7 @@ pub async fn status(
     let mut complete = false;
     if let Ok(meta) = tokio::fs::metadata(&part).await {
         if meta.len() > 0 {
-            let meta_json = load_meta(&meta_file);
+            let meta_json = load_meta_async(&meta_file).await;
             let matches = meta_json
                 .as_ref()
                 .map(|m| meta_matches(m, &rel, &current_path, total))
@@ -142,13 +143,26 @@ pub async fn chunk(
             .await
             .map_err(|e| ApiError::internal(format!("无法创建临时目录：{e}")))?;
     }
-    let meta = load_meta(&meta_file);
+    let meta = load_meta_async(&meta_file).await;
     let matches = meta
         .as_ref()
         .map(|m| meta_matches(m, &rel, &current_path, total))
         .unwrap_or(false);
     let mut current = 0u64;
     if !matches {
+        if total > 0 {
+            let root_check = root.clone();
+            if let Ok(Ok(free)) =
+                tokio::task::spawn_blocking(move || fs2::available_space(&root_check)).await
+            {
+                if free < total.saturating_add(DISK_RESERVE_BYTES) {
+                    return Err(ApiError::too_large(format!(
+                        "服务器磁盘空间不足（剩余 {}），无法上传该文件",
+                        format_size(free)
+                    )));
+                }
+            }
+        }
         remove_staging(&root, &id).await;
         let new_meta = UploadMeta {
             rel_path: rel.clone(),
@@ -156,7 +170,8 @@ pub async fn chunk(
             total_size: total,
             created: chrono::Local::now().timestamp() as f64,
         };
-        save_meta(&meta_file, &new_meta)
+        save_meta_async(&meta_file, &new_meta)
+            .await
             .map_err(|e| ApiError::internal(format!("无法写入上传元数据：{e}")))?;
     } else if let Ok(meta) = tokio::fs::metadata(&part).await {
         current = meta.len();
@@ -200,6 +215,9 @@ pub async fn chunk(
         .await
         .map_err(|e| ApiError::internal(format!("写入临时文件失败：{e}")))?;
     drop(file);
+    if written > 0 {
+        state.stats.add_upload(written);
+    }
     let newsize = current + written;
     Ok(Json(json!({ "success": true, "offset": newsize })))
 }
@@ -275,7 +293,8 @@ pub async fn complete(
     let part_meta = tokio::fs::metadata(&part).await.ok();
     let part_size = part_meta.as_ref().map(|m| m.len()).unwrap_or(0);
     if part_meta.is_some() {
-        let meta_ok = load_meta(&meta_file)
+        let meta_ok = load_meta_async(&meta_file)
+            .await
             .as_ref()
             .map(|m| meta_matches(m, &rel, &current_path, total))
             .unwrap_or(false);
@@ -351,7 +370,6 @@ pub async fn complete(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or(display.clone());
     state.log.audit("upload", &display, total, &ip, "成功");
-    state.stats.add_upload(total);
     state.dir_sizes.invalidate_ancestors(&root, &target);
     state.log.line(&format!(
         "上传完成：{filename}（{}）到 /{current_path}",

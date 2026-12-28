@@ -161,40 +161,63 @@
     </section>
 
     <section class="page hidden" id="pageSettings">
-      <form class="card" id="settingsForm">
-        <div class="card-title">服务器设置</div>
-        <div class="form-grid">
-          <label class="field"><span>监听端口</span><input type="number" id="setPort" min="1" max="65535" required></label>
-          <label class="field"><span>监听范围</span><select id="setBind"><option value="lan">允许局域网访问</option><option value="local">仅本机访问</option></select></label>
-          <div class="field wide">
-            <span>共享目录</span>
-            <div class="input-row">
-              <input type="text" id="setRoot" placeholder="服务器上的绝对路径">
-              <button type="button" class="btn" id="btnPickRoot"><svg class="icon"><use href="#i-folder"/></svg>浏览…</button>
+      <div class="settings-tabs">
+        <div class="segmented" id="settingsTabs" role="tablist">
+          <button type="button" data-tab="basic" class="active">基础与存储</button>
+          <button type="button" data-tab="security">安全与密码</button>
+          <button type="button" data-tab="guest">只读访客</button>
+          <button type="button" data-tab="nginx">反向代理</button>
+        </div>
+      </div>
+
+      <form id="settingsForm">
+        <div class="card settings-panel" data-tab="basic">
+          <div class="card-title">网络与存储设置</div>
+          <div class="form-grid">
+            <label class="field"><span>监听端口</span><input type="number" id="setPort" min="1" max="65535" required></label>
+            <label class="field"><span>监听范围</span><select id="setBind"><option value="lan">允许局域网访问</option><option value="local">仅本机访问</option></select></label>
+            <div class="field wide">
+              <span>共享目录</span>
+              <div class="input-row">
+                <input type="text" id="setRoot" placeholder="服务器上的绝对路径">
+                <button type="button" class="btn" id="btnPickRoot"><svg class="icon"><use href="#i-folder"/></svg>浏览…</button>
+              </div>
+            </div>
+            <label class="field"><span>上传限制（MB，0 为无限制）</span><input type="number" id="setUploadLimit" min="0" step="10"></label>
+            <label class="field"><span>重名处理</span><select id="setConflict"><option value="ask">每次询问</option><option value="rename">自动重命名</option><option value="overwrite">直接覆盖</option></select></label>
+            <label class="field"><span>ZIP 压缩级别</span><select id="setZip"><option value="standard">标准</option><option value="fast">快速</option><option value="store">仅存储</option></select></label>
+            <label class="field"><span>回收站保留天数</span><input type="number" id="setRecycleDays" min="1" max="3650"></label>
+            <div class="check-group wide">
+              <label class="check-field"><input type="checkbox" id="setIncludeFolder"><span>打包时包含顶层文件夹</span></label>
+              <label class="check-field"><input type="checkbox" id="setAutoStart"><span>桌面程序启动时自动启动服务</span></label>
+              <label class="check-field"><input type="checkbox" id="setAutoLaunch"><span>开机自启并最小化到托盘（立即生效）</span></label>
+            </div>
+            <div class="form-actions wide">
+              <span class="hint" id="settingsHint">修改端口或监听范围后会自动重启服务。</span>
+              <button class="btn primary js-save-settings" type="submit" id="btnSaveSettings">保存设置</button>
             </div>
           </div>
-          <label class="field"><span>上传限制（MB，0 为无限制）</span><input type="number" id="setUploadLimit" min="0" step="10"></label>
-          <label class="field"><span>重名处理</span><select id="setConflict"><option value="ask">每次询问</option><option value="rename">自动重命名</option><option value="overwrite">直接覆盖</option></select></label>
-          <label class="field"><span>ZIP 压缩级别</span><select id="setZip"><option value="standard">标准</option><option value="fast">快速</option><option value="store">仅存储</option></select></label>
-          <label class="field"><span>回收站保留天数</span><input type="number" id="setRecycleDays" min="1" max="3650"></label>
-          <label class="field"><span>登录有效期（小时）</span><input type="number" id="setSessionHours" min="1" max="720"></label>
-          <label class="field"><span>登录失败上限（次）</span><input type="number" id="setMaxFailures" min="3" max="100"></label>
-          <label class="field"><span>封禁时长（分钟）</span><input type="number" id="setBlockMinutes" min="1" max="1440"></label>
-          <div class="check-group wide">
-            <label class="check-field"><input type="checkbox" id="setIncludeFolder"><span>打包时包含顶层文件夹</span></label>
-            <label class="check-field"><input type="checkbox" id="setAutoStart"><span>桌面程序启动时自动启动服务</span></label>
-            <label class="check-field"><input type="checkbox" id="setReadOnly"><span>全局只读模式（所有网页访问仅允许浏览与下载）</span></label>
-            <label class="check-field"><input type="checkbox" id="setAutoLaunch"><span>开机自启并最小化到托盘（立即生效）</span></label>
-          </div>
-          <div class="form-actions wide">
-            <span class="hint" id="settingsHint">修改端口或监听范围后会自动重启服务。</span>
-            <button class="btn primary" type="submit" id="btnSaveSettings">保存设置</button>
+        </div>
+
+        <div class="card settings-panel hidden" data-tab="security">
+          <div class="card-title">访问安全与风控策略</div>
+          <div class="form-grid">
+            <label class="field"><span>登录有效期（小时）</span><input type="number" id="setSessionHours" min="1" max="720"></label>
+            <label class="field"><span>登录失败上限（次）</span><input type="number" id="setMaxFailures" min="3" max="100"></label>
+            <label class="field"><span>封禁时长（分钟）</span><input type="number" id="setBlockMinutes" min="1" max="1440"></label>
+            <div class="check-group wide">
+              <label class="check-field"><input type="checkbox" id="setReadOnly"><span>全局只读模式（所有网页访问仅允许浏览与下载）</span></label>
+            </div>
+            <div class="form-actions wide">
+              <span class="hint">修改后点击保存立即生效。</span>
+              <button class="btn primary js-save-settings" type="submit">保存设置</button>
+            </div>
           </div>
         </div>
       </form>
 
-      <div class="card">
-        <div class="card-title">访问密码与访客权限</div>
+      <div class="card settings-panel hidden" data-tab="security">
+        <div class="card-title">管理员访问密码</div>
         <p class="hint">重置后全部网页登录会话立即失效。桌面端可直接重置，无需旧密码；留空表示清除密码。</p>
         <div class="form-grid">
           <label class="field"><span>管理员新密码</span><input type="password" id="newPwd" autocomplete="new-password" placeholder="留空则清除管理员密码"></label>
@@ -204,23 +227,23 @@
             <button class="btn danger" type="button" id="btnResetPwd">重置管理员密码</button>
           </div>
         </div>
+      </div>
 
-        <div class="sub-section">
-          <div class="card-title">只读访客账号（可选）</div>
-          <p class="hint">使用访客密码登录后仅允许浏览、预览与下载，禁止上传、修改或分享；可限制访客只能访问指定子目录。</p>
-          <div class="form-grid">
-            <label class="field"><span>访客新密码</span><input type="password" id="guestPwd" autocomplete="new-password" placeholder="留空则关闭访客账号"></label>
-            <label class="field"><span>确认访客新密码</span><input type="password" id="guestPwd2" autocomplete="new-password"></label>
-            <label class="field wide"><span>访客限定子目录（相对共享目录路径，留空表示整个共享目录）</span><input type="text" id="guestSubpath" placeholder="例如：公开资料/展示区"></label>
-            <div class="form-actions wide">
-              <span class="hint">访客账号：<b id="guestPwdState">—</b></span>
-              <button class="btn" type="button" id="btnResetGuestPwd">保存访客设置</button>
-            </div>
+      <div class="card settings-panel hidden" data-tab="guest">
+        <div class="card-title">只读访客账号（可选）</div>
+        <p class="hint">使用访客密码登录后仅允许浏览、预览与下载，禁止上传、修改或分享；可限制访客只能访问指定子目录。</p>
+        <div class="form-grid">
+          <label class="field"><span>访客新密码</span><input type="password" id="guestPwd" autocomplete="new-password" placeholder="留空则关闭访客账号"></label>
+          <label class="field"><span>确认访客新密码</span><input type="password" id="guestPwd2" autocomplete="new-password"></label>
+          <label class="field wide"><span>访客限定子目录（相对共享目录路径，留空表示整个共享目录）</span><input type="text" id="guestSubpath" placeholder="例如：公开资料/展示区"></label>
+          <div class="form-actions wide">
+            <span class="hint">访客账号：<b id="guestPwdState">—</b></span>
+            <button class="btn primary" type="button" id="btnResetGuestPwd">保存访客设置</button>
           </div>
         </div>
       </div>
 
-      <div class="card">
+      <div class="card settings-panel hidden" data-tab="nginx">
         <div class="card-title">Nginx 反向代理配置</div>
         <div class="form-grid">
           <label class="field"><span>后端地址</span><input type="text" id="ngBackend" placeholder="127.0.0.1:8888"></label>
@@ -244,6 +267,7 @@
             <button data-kind="download">下载记录</button>
           </div>
           <div class="panel-actions">
+            <input type="search" id="logQuery" class="log-search" placeholder="筛选 IP / 路径 / 文件名…">
             <label class="check-inline"><input type="checkbox" id="autoLogs" checked>自动刷新</label>
             <button class="btn btn-sm" id="btnRefreshLogs"><svg class="icon"><use href="#i-refresh"/></svg>刷新</button>
             <button class="btn btn-sm danger" id="btnClearLogs">清空日志</button>
