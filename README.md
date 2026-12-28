@@ -1,8 +1,8 @@
-# NB 文件管理器
+# NetFile
 
 [![Build & Release](https://github.com/time2045/rust-netfile/actions/workflows/build-windows.yml/badge.svg)](https://github.com/time2045/rust-netfile/actions/workflows/build-windows.yml)
 
-当前版本：v1.3.5 · [下载最新版](https://github.com/time2045/rust-netfile/releases/latest)
+当前版本：v1.4.0 · [下载最新版](https://github.com/time2045/rust-netfile/releases/latest)
 
 面向局域网的文件共享与轻量文件服务器：Windows 桌面端（Tauri 管理控制台 + 系统托盘）与 Linux 无界面服务共用同一套 Rust 内核。**桌面端负责服务器配置、日志、回收站、临时分享与安全控制；Web 页面只提供文件操作**，不暴露任何管理接口。单可执行文件、无须数据库、无须 Nginx 即可运行。
 
@@ -23,7 +23,7 @@
 ### Windows 桌面版
 
 1. 打开 [Releases](https://github.com/time2045/rust-netfile/releases/latest)。
-2. 下载 `NB-File-Manager-vX.Y.Z.exe`，双击运行，无需安装。
+2. 下载 `NetFile-vX.Y.Z.exe`，双击运行，无需安装。
 3. 首次启动会自动启动 Web 服务，并在系统托盘显示图标；桌面窗口中管理服务器，或打开 Web 文件页操作文件。
 
 运行要求：
@@ -32,15 +32,15 @@
 - 需要 WebView2 Runtime（通常已随 Windows / Edge 安装）。
 - 如提示缺少 `VCRUNTIME140.dll` / `VCRUNTIME140_1.dll`，安装 Microsoft Visual C++ 2015-2022 Redistributable（x64）。
 
-> GitHub Releases 会重写中文资源文件名，因此实际下载文件名为 `NB-File-Manager-vX.Y.Z.exe`；资源显示标签为 `NB文件管理器_vX.Y.Z.exe`。
+> GitHub Releases 会重写中文资源文件名，因此实际下载文件名为 `NetFile-vX.Y.Z.exe`；资源显示标签为 `NetFile_vX.Y.Z.exe`。
 
 ### Linux / 服务器无界面版
 
-下载 `NB-File-Server-vX.Y.Z-linux-x64`：
+下载 `NetFile-Server-vX.Y.Z-linux-x64`：
 
 ```bash
-chmod +x NB-File-Server-vX.Y.Z-linux-x64
-./NB-File-Server-vX.Y.Z-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
+chmod +x NetFile-Server-vX.Y.Z-linux-x64
+./NetFile-Server-vX.Y.Z-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
 ```
 
 启动后终端会打印访问地址、共享目录、数据目录与日志路径。浏览器打开地址即可使用 Web 文件页；无界面模式通过命令行参数/配置文件管理。
@@ -49,11 +49,11 @@ systemd 示例：
 
 ```ini
 [Unit]
-Description=NB File Server
+Description=NetFile Server
 After=network.target
 
 [Service]
-ExecStart=/opt/nb/NB-File-Server-v1.3.5-linux-x64 --port 8888 --dir /srv/share
+ExecStart=/opt/nb/NetFile-Server-v1.4.0-linux-x64 --port 8888 --dir /srv/share
 Restart=on-failure
 WorkingDirectory=/opt/nb
 
@@ -68,7 +68,7 @@ WantedBy=multi-user.target
 - 数据目录规则：
   1. 环境变量 `NETFILE_DATA_DIR`（桌面与命令行均支持）；
   2. 可执行文件同级的 `data/` 目录（便携优先）；
-  3. 不可写时回退到 `%APPDATA%\NBNetFile`（Windows）或 `~/.local/share/nb-file-manager`（Linux）。
+  3. 不可写时回退到 `%APPDATA%\NetFile`（Windows）或 `~/.local/share/netfile`（Linux）。
 - 数据目录内容：
   - `config.json`：服务配置（密码为哈希）；
   - `files/`：默认共享目录；
@@ -172,7 +172,7 @@ server {
 
 ```bash
 # 命令行服务（Windows / Linux 均可，本机可验证）
-cargo run --release --no-default-features --bin nb-file-server -- --port 8888 --dir ./share
+cargo run --release --no-default-features --bin netfile-server -- --port 8888 --dir ./share
 
 # Windows 桌面单文件版
 cargo build --release
@@ -190,14 +190,14 @@ cargo build --release
 - 推送 `v*` 标签（或手动触发 `workflow_dispatch`）时自动编译、运行测试并创建 Release：
 
 ```bash
-git tag v1.3.5
-git push origin v1.3.5
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 构建产物：
 
-- `NB-File-Manager-v1.3.5.exe`：Windows 单文件桌面版（已校验不依赖旁加载 `WebView2Loader.dll`）。
-- `NB-File-Server-v1.3.5-linux-x64`：Linux 单文件命令行服务。
+- `NetFile-v1.4.0.exe`：Windows 单文件桌面版（已校验不依赖旁加载 `WebView2Loader.dll`）。
+- `NetFile-Server-v1.4.0-linux-x64`：Linux 单文件命令行服务。
 
 ## 项目结构
 

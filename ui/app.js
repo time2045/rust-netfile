@@ -426,7 +426,7 @@ function fillSettings() {
 
 function fillAbout() {
   if (!snapshot) return;
-  $("#aboutVersion").textContent = "NB 文件管理器 v" + snapshot.version;
+  $("#aboutVersion").textContent = "NetFile v" + snapshot.version;
   $("#aboutData").textContent = snapshot.data_dir;
   $("#aboutLog").textContent = snapshot.log_path;
   $("#aboutRoot").textContent = snapshot.root_dir;
@@ -1157,7 +1157,7 @@ const demo = {
   port: 8888,
   bindLan: true,
   rootDir: "D:\\共享文件",
-  dataDir: "C:\\Users\\Public\\NBNetFile",
+  dataDir: "C:\\Users\\Public\\NetFile",
   uploadLimitMb: 0,
   conflictMode: "ask",
   zipCompress: "standard",
@@ -1169,7 +1169,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.3.5",
+  version: "1.4.0",
   shares: [
     { id: "a1b2c3d4e5f6", name: "产品手册.pdf", rel_path: "资料/产品手册.pdf", is_dir: false, created_time: "2026-12-24 10:00:00", expires_time: "2026-12-25 10:00:00", max_downloads: 5, downloads: 1, has_code: true, expired: false, exhausted: false, note: "客户预览" },
   ],
@@ -1222,7 +1222,7 @@ function demoSnapshot() {
     },
     disk_total: 512 * 1024 * 1024 * 1024,
     disk_free: 128 * 1024 * 1024 * 1024,
-    log_path: "C:\\Users\\Public\\NBNetFile\\logs\\server.log",
+    log_path: "C:\\Users\\Public\\NetFile\\logs\\server.log",
     last_server_error: null,
   };
 }

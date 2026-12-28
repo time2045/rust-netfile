@@ -1,7 +1,7 @@
-use nb_file_manager::auth;
-use nb_file_manager::config::{self, APP_NAME};
-use nb_file_manager::logging::LogStore;
-use nb_file_manager::state::{self, AppState};
+use netfile::auth;
+use netfile::config::{self, APP_NAME};
+use netfile::logging::LogStore;
+use netfile::state::{self, AppState};
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -80,7 +80,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
 fn help_text() -> String {
     format!(
         "{APP_NAME} 命令行服务\n\n\
-用法：nb-file-server [选项]\n\n\
+用法：netfile-server [选项]\n\n\
 选项：\n\
   --port <端口>          监听端口（默认读取保存的配置，首次为 8888）\n\
   --dir <目录>           共享目录（默认 数据目录/files）\n\

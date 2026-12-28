@@ -2,7 +2,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const APP_NAME: &str = "NB 文件管理器";
+pub const APP_NAME: &str = "NetFile";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const RECYCLE_DIR: &str = ".recycle";
 pub const STAGING_DIR: &str = ".upload_tmp";
@@ -191,19 +191,19 @@ pub fn resolve_data_dir(exe_dir: Option<PathBuf>) -> PathBuf {
     let fallback = if cfg!(windows) {
         std::env::var_os("APPDATA")
             .map(PathBuf::from)
-            .map(|p| p.join("NBNetFile"))
-            .unwrap_or_else(|| std::env::temp_dir().join("NBNetFile"))
+            .map(|p| p.join("NetFile"))
+            .unwrap_or_else(|| std::env::temp_dir().join("NetFile"))
     } else if cfg!(target_os = "macos") {
         std::env::var_os("HOME")
             .map(PathBuf::from)
-            .map(|p| p.join("Library/Application Support/NBNetFile"))
-            .unwrap_or_else(|| std::env::temp_dir().join("NBNetFile"))
+            .map(|p| p.join("Library/Application Support/NetFile"))
+            .unwrap_or_else(|| std::env::temp_dir().join("NetFile"))
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .map(|p| p.join("nb-file-manager"))
-            .unwrap_or_else(|| std::env::temp_dir().join("nb-file-manager"))
+            .map(|p| p.join("netfile"))
+            .unwrap_or_else(|| std::env::temp_dir().join("netfile"))
     };
     let _ = ensure_dir(&fallback);
     fallback

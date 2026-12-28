@@ -24,7 +24,7 @@
     document.documentElement.dataset.theme = next;
     localStorage.setItem("nb_theme", next);
   });
-  if (version) document.getElementById("version").textContent = "NB 文件管理器 v" + version;
+  if (version) document.getElementById("version").textContent = "NetFile v" + version;
 
   let activeCode = "";
 
@@ -41,7 +41,7 @@
     loading.classList.add("hidden");
     ready.classList.remove("hidden");
     nameEl.textContent = data.name || "未知文件";
-    document.title = (data.name || "文件分享") + " · NB 文件管理器";
+    document.title = (data.name || "文件分享") + " · NetFile";
     const parts = [data.is_dir ? "文件夹（打包为 ZIP 下载）" : "文件"];
     if (data.size) parts.push(data.size);
     if (data.mtime) parts.push("更新于 " + data.mtime);

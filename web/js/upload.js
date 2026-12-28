@@ -112,7 +112,7 @@ function sendChunk(row, uploadId, offset, end, onProgress) {
       else resolve({ ok: false, abort: true });
     };
     xhr.open("POST", rootUrl("/api/upload/chunk?" + query.toString()));
-    xhr.setRequestHeader("X-CSRF-Token", readCookie("nb_csrf") || "");
+    xhr.setRequestHeader("X-CSRF-Token", readCookie("netfile_csrf") || "");
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.send(row.file.slice(offset, end));
   });
@@ -124,7 +124,7 @@ async function completeUpload(uploadId, row, mode) {
     credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
-      "X-CSRF-Token": readCookie("nb_csrf") || "",
+      "X-CSRF-Token": readCookie("netfile_csrf") || "",
     },
     body: JSON.stringify({
       upload_id: uploadId,
@@ -147,7 +147,7 @@ function abortUpload(uploadId) {
     credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
-      "X-CSRF-Token": readCookie("nb_csrf") || "",
+      "X-CSRF-Token": readCookie("netfile_csrf") || "",
     },
     body: JSON.stringify({ upload_id: uploadId }),
   }).catch(() => {});
