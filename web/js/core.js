@@ -315,7 +315,153 @@ export async function logout() {
   location.href = rootUrl("/login");
 }
 
+let activeWebSelect = null;
+const webSelects = [];
+
+function closeWebSelect() {
+  if (!activeWebSelect) return;
+  activeWebSelect.wrap.classList.remove("open");
+  activeWebSelect.menu.classList.add("hidden");
+  activeWebSelect = null;
+}
+
+let webSelectEventsBound = false;
+function bindWebSelectGlobals() {
+  if (webSelectEventsBound) return;
+  webSelectEventsBound = true;
+  document.addEventListener("click", (e) => {
+    if (activeWebSelect && !activeWebSelect.wrap.contains(e.target) && !activeWebSelect.menu.contains(e.target)) {
+      closeWebSelect();
+    }
+  });
+  window.addEventListener("resize", closeWebSelect);
+  window.addEventListener("scroll", closeWebSelect, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeWebSelect();
+  });
+}
+
+export function syncCustomSelects() {
+  for (let i = webSelects.length - 1; i >= 0; i--) {
+    const entry = webSelects[i];
+    if (!document.body.contains(entry.select)) {
+      entry.menu.remove();
+      webSelects.splice(i, 1);
+      continue;
+    }
+    entry.sync();
+  }
+}
+
+export function enhanceSelects(root = document) {
+  bindWebSelectGlobals();
+  syncCustomSelects();
+  const list = root instanceof HTMLSelectElement ? [root] : Array.from(root.querySelectorAll("select"));
+  for (const select of list) {
+    if (!select || select.dataset.enhanced) continue;
+    select.dataset.enhanced = "1";
+    select.classList.add("hidden");
+    const wrap = document.createElement("div");
+    wrap.className = "cselect";
+    if (select.classList.contains("kind-select")) wrap.classList.add("cselect-kind");
+    if (select.classList.contains("page-select")) wrap.classList.add("cselect-sm");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cselect-btn";
+    if (select.title) btn.title = select.title;
+    if (select.getAttribute("aria-label")) btn.setAttribute("aria-label", select.getAttribute("aria-label"));
+    const label = document.createElement("span");
+    label.className = "cselect-label";
+    const caret = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    caret.setAttribute("class", "cselect-caret");
+    caret.setAttribute("viewBox", "0 0 24 24");
+    caret.setAttribute("fill", "none");
+    caret.setAttribute("stroke", "currentColor");
+    caret.setAttribute("stroke-width", "2");
+    caret.setAttribute("stroke-linecap", "round");
+    caret.setAttribute("stroke-linejoin", "round");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "m6 9 6 6 6-6");
+    caret.appendChild(path);
+    btn.append(label, caret);
+    wrap.appendChild(btn);
+    select.parentNode.insertBefore(wrap, select.nextSibling);
+
+    const menu = document.createElement("div");
+    menu.className = "cselect-menu hidden";
+    document.body.appendChild(menu);
+
+    const sync = () => {
+      const opt = select.options[select.selectedIndex];
+      label.textContent = opt ? opt.textContent : "";
+    };
+
+    const renderMenu = () => {
+      menu.innerHTML = "";
+      for (const opt of Array.from(select.options)) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "cselect-opt" + (opt.value === select.value ? " active" : "");
+        const span = document.createElement("span");
+        span.textContent = opt.textContent;
+        item.appendChild(span);
+        if (opt.value === select.value) {
+          const chk = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          chk.setAttribute("viewBox", "0 0 24 24");
+          chk.setAttribute("fill", "none");
+          chk.setAttribute("stroke", "currentColor");
+          chk.setAttribute("stroke-width", "2.2");
+          chk.setAttribute("stroke-linecap", "round");
+          chk.setAttribute("stroke-linejoin", "round");
+          const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          p.setAttribute("d", "m5 12 5 5L20 6");
+          chk.appendChild(p);
+          item.appendChild(chk);
+        }
+        item.addEventListener("click", () => {
+          if (select.value !== opt.value) {
+            select.value = opt.value;
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          sync();
+          closeWebSelect();
+          btn.focus();
+        });
+        menu.appendChild(item);
+      }
+    };
+
+    const openMenu = () => {
+      if (activeWebSelect && activeWebSelect.wrap === wrap) {
+        closeWebSelect();
+        return;
+      }
+      closeWebSelect();
+      renderMenu();
+      const rect = btn.getBoundingClientRect();
+      menu.style.minWidth = Math.max(rect.width, 118) + "px";
+      menu.classList.remove("hidden");
+      const mh = menu.offsetHeight || 180;
+      const below = window.innerHeight - rect.bottom;
+      const top = below >= mh + 8 || below >= rect.top ? rect.bottom + 4 : Math.max(8, rect.top - mh - 4);
+      menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + "px";
+      menu.style.top = top + "px";
+      wrap.classList.add("open");
+      activeWebSelect = { wrap, menu, btn };
+    };
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openMenu();
+    });
+    select.addEventListener("change", sync);
+    sync();
+    webSelects.push({ select, menu, sync });
+  }
+}
+
 export function initChrome() {
+  enhanceSelects(document);
   const ver = $("#appVersion");
   if (ver) ver.textContent = "v" + NB.version;
   if (NB.read_only) {

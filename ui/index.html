@@ -188,9 +188,9 @@
             <label class="field"><span>ZIP 压缩级别</span><select id="setZip"><option value="standard">标准</option><option value="fast">快速</option><option value="store">仅存储</option></select></label>
             <label class="field"><span>回收站保留天数</span><input type="number" id="setRecycleDays" min="1" max="3650"></label>
             <div class="check-group wide">
-              <label class="check-field"><input type="checkbox" id="setIncludeFolder"><span>打包时包含顶层文件夹</span></label>
+              <label class="check-field"><input type="checkbox" id="setIncludeFolder"><span>打包下载时包含顶层文件夹</span></label>
               <label class="check-field"><input type="checkbox" id="setAutoStart"><span>桌面程序启动时自动启动服务</span></label>
-              <label class="check-field"><input type="checkbox" id="setAutoLaunch"><span>开机自启并最小化到托盘（立即生效）</span></label>
+              <label class="check-field"><input type="checkbox" id="setAutoLaunch"><span>开机自启并最小化到托盘</span><span class="inline-tag">立即生效</span></label>
             </div>
             <div class="form-actions wide">
               <span class="hint" id="settingsHint">修改端口或监听范围后会自动重启服务。</span>
@@ -335,7 +335,7 @@
             <p class="muted">局域网文件共享 · 桌面管理端</p>
           </div>
         </div>
-        <p class="about-desc">桌面端负责服务器配置、日志、回收站与安全控制；Web 文件页只提供文件浏览与传输，不再暴露任何管理接口。</p>
+        <p class="about-desc">桌面端负责服务器配置、日志、回收站与安全策略；Web 文件页专注于局域网内的文件浏览与高速传输。</p>
         <dl class="paths">
           <dt>版本</dt><dd id="aboutVersion">—</dd>
           <dt>数据目录</dt><dd id="aboutData">—</dd>
