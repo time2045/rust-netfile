@@ -57,6 +57,7 @@ impl Default for UpdateProgress {
 
 pub struct Updater {
     progress: Mutex<UpdateProgress>,
+    next_exe: Mutex<Option<PathBuf>>,
 }
 
 impl Default for Updater {
@@ -69,6 +70,7 @@ impl Updater {
     pub fn new() -> Self {
         Self {
             progress: Mutex::new(UpdateProgress::default()),
+            next_exe: Mutex::new(None),
         }
     }
 
@@ -90,6 +92,32 @@ impl Updater {
             Err(p) => p.into_inner(),
         };
         f(&mut guard);
+    }
+
+    fn set_next_exe(&self, path: Option<PathBuf>) {
+        let mut guard = match self.next_exe.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        *guard = path;
+    }
+
+    pub fn spawn_updated(&self) -> Result<(), String> {
+        let target = self
+            .next_exe
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|p| p.into_inner().clone());
+        let exe = match target {
+            Some(p) if p.exists() => p,
+            _ => std::env::current_exe().map_err(|e| format!("无法获取当前程序路径：{e}"))?,
+        };
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        Command::new(&exe)
+            .args(&args)
+            .spawn()
+            .map_err(|e| format!("拉起新版本失败：{e}"))?;
+        Ok(())
     }
 }
 
@@ -294,6 +322,34 @@ fn fetch_expected_sha256(tag: &str, asset_name: &str, mirrors: &[String]) -> Opt
     None
 }
 
+fn is_versioned_release_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    for prefix in ["netfile-desktop-v", "netfile-server-v"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if rest.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn resolve_target_exe(current_exe: &Path, asset_name: &str) -> PathBuf {
+    let cur_name = current_exe
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let valid_asset = !asset_name.is_empty()
+        && !asset_name.contains('/')
+        && !asset_name.contains('\\')
+        && !asset_name.contains("..");
+    if valid_asset && is_versioned_release_name(&cur_name) {
+        current_exe.with_file_name(asset_name)
+    } else {
+        current_exe.to_path_buf()
+    }
+}
+
 fn backup_path_for(exe: &Path) -> PathBuf {
     let name = exe
         .file_name()
@@ -314,18 +370,42 @@ pub fn cleanup_old_binary() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let _ = fs::remove_file(backup_path_for(&exe));
-    let _ = fs::remove_file(temp_path_for(&exe));
-}
+    let mut candidates = vec![backup_path_for(&exe), temp_path_for(&exe)];
+    if let Some(dir) = exe.parent() {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                let is_netfile_residual = lower.starts_with("netfile-")
+                    && (lower.ends_with(".old") || lower.ends_with(".update.tmp"));
+                if is_netfile_residual && !candidates.iter().any(|p| p == &path) {
+                    candidates.push(path);
+                }
+            }
+        }
+    }
 
-pub fn spawn_updated_self() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径：{e}"))?;
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    Command::new(&exe)
-        .args(&args)
-        .spawn()
-        .map_err(|e| format!("拉起新版本失败：{e}"))?;
-    Ok(())
+    let mut pending_retry = Vec::new();
+    for path in candidates {
+        if path.exists() && fs::remove_file(&path).is_err() {
+            pending_retry.push(path);
+        }
+    }
+
+    if !pending_retry.is_empty() {
+        std::thread::spawn(move || {
+            for delay_ms in [300u64, 600, 1200] {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                pending_retry.retain(|p| p.exists() && fs::remove_file(p).is_err());
+                if pending_retry.is_empty() {
+                    break;
+                }
+            }
+        });
+    }
 }
 
 pub fn run_update_job(
@@ -335,6 +415,7 @@ pub fn run_update_job(
     download_url: String,
     custom_mirror: String,
 ) {
+    updater.set_next_exe(None);
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {
@@ -345,7 +426,8 @@ pub fn run_update_job(
             return;
         }
     };
-    let tmp_path = temp_path_for(&exe);
+    let target_exe = resolve_target_exe(&exe, &asset_name);
+    let tmp_path = temp_path_for(&target_exe);
     let old_path = backup_path_for(&exe);
     let mirrors = mirror_candidates(&custom_mirror);
 
@@ -472,7 +554,7 @@ pub fn run_update_job(
         let _ = &old_path;
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o755));
-        if let Err(e) = fs::rename(&tmp_path, &exe) {
+        if let Err(e) = fs::rename(&tmp_path, &target_exe) {
             let _ = fs::remove_file(&tmp_path);
             updater.set(|p| {
                 p.phase = "error".into();
@@ -480,30 +562,47 @@ pub fn run_update_job(
             });
             return;
         }
+        if target_exe != exe {
+            let _ = fs::remove_file(&exe);
+        }
     }
 
     #[cfg(windows)]
     {
         let _ = fs::remove_file(&old_path);
-        if let Err(e) = fs::rename(&exe, &old_path) {
-            let _ = fs::remove_file(&tmp_path);
-            updater.set(|p| {
-                p.phase = "error".into();
-                p.message = format!("无法重命名旧版本程序：{e}");
-            });
-            return;
-        }
-        if let Err(e) = fs::rename(&tmp_path, &exe) {
-            let _ = fs::rename(&old_path, &exe);
-            let _ = fs::remove_file(&tmp_path);
-            updater.set(|p| {
-                p.phase = "error".into();
-                p.message = format!("写入新版本失败，已恢复原程序：{e}");
-            });
-            return;
+        if target_exe == exe {
+            if let Err(e) = fs::rename(&exe, &old_path) {
+                let _ = fs::remove_file(&tmp_path);
+                updater.set(|p| {
+                    p.phase = "error".into();
+                    p.message = format!("无法重命名旧版本程序：{e}");
+                });
+                return;
+            }
+            if let Err(e) = fs::rename(&tmp_path, &exe) {
+                let _ = fs::rename(&old_path, &exe);
+                let _ = fs::remove_file(&tmp_path);
+                updater.set(|p| {
+                    p.phase = "error".into();
+                    p.message = format!("写入新版本失败，已恢复原程序：{e}");
+                });
+                return;
+            }
+        } else {
+            let _ = fs::remove_file(&target_exe);
+            if let Err(e) = fs::rename(&tmp_path, &target_exe) {
+                let _ = fs::remove_file(&tmp_path);
+                updater.set(|p| {
+                    p.phase = "error".into();
+                    p.message = format!("写入新版本失败：{e}");
+                });
+                return;
+            }
+            let _ = fs::rename(&exe, &old_path);
         }
     }
 
+    updater.set_next_exe(Some(target_exe));
     updater.set(|p| {
         p.phase = "ready".into();
         p.message = format!("已就绪（{tag}），点击「立即重启生效」即可完成升级");
@@ -520,5 +619,38 @@ mod tests {
         assert!(is_newer("1.4.9", "1.4.10"));
         assert!(!is_newer("1.5.0", "1.4.9"));
         assert!(!is_newer("1.5.0", "v1.5.0"));
+    }
+
+    #[test]
+    fn target_exe_resolution() {
+        let dir = Path::new("/opt/netfile");
+        assert_eq!(
+            resolve_target_exe(
+                &dir.join("NetFile-Desktop-v1.5.2-windows-x64.exe"),
+                "NetFile-Desktop-v1.5.5-windows-x64.exe"
+            ),
+            dir.join("NetFile-Desktop-v1.5.5-windows-x64.exe")
+        );
+        assert_eq!(
+            resolve_target_exe(
+                &dir.join("NetFile-Server-v1.5.2-linux-arm64"),
+                "NetFile-Server-v1.5.5-linux-arm64"
+            ),
+            dir.join("NetFile-Server-v1.5.5-linux-arm64")
+        );
+        assert_eq!(
+            resolve_target_exe(
+                &dir.join("NetFile.exe"),
+                "NetFile-Desktop-v1.5.5-windows-x64.exe"
+            ),
+            dir.join("NetFile.exe")
+        );
+        assert_eq!(
+            resolve_target_exe(
+                &dir.join("my-file-server"),
+                "NetFile-Server-v1.5.5-linux-x64"
+            ),
+            dir.join("my-file-server")
+        );
     }
 }

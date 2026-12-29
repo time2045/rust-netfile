@@ -130,7 +130,7 @@ pub async fn restart_app(app: AppHandle, state: State<'_, SharedState>) -> Resul
     let state = state.inner().clone();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), state.stop_server()).await;
     state.release_instance_lock();
-    crate::updater::spawn_updated_self()?;
+    state.updater.spawn_updated()?;
     app.exit(0);
     Ok(())
 }
@@ -680,6 +680,12 @@ pub fn set_auto_launch(enabled: bool) -> Result<bool, String> {
 
 pub fn run() {
     crate::updater::cleanup_old_binary();
+    #[cfg(windows)]
+    std::thread::spawn(|| {
+        if get_auto_launch() {
+            let _ = set_auto_launch(true);
+        }
+    });
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()));
