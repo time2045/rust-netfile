@@ -33,7 +33,7 @@ try {
         $versionLine = Select-String -Path (Join-Path $Root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
         if ($versionLine.Matches.Count -gt 0) {
             $version = $versionLine.Matches[0].Groups[1].Value
-            Copy-Item -LiteralPath $desktop -Destination (Join-Path $dist "NetFile-v$version.exe") -Force
+            Copy-Item -LiteralPath $desktop -Destination (Join-Path $dist "NetFile-Desktop-v$version-windows-x64.exe") -Force
         }
 
         $loader = Join-Path $TargetDir "$profile/WebView2Loader.dll"

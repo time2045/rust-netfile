@@ -69,12 +69,13 @@
 
 ### Windows 桌面版 & Windows Server 版
 
-- **Windows 10/11 桌面单文件版**：前往 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-v1.4.3.exe`，双击直接运行，带图形管理窗口与系统托盘（需系统内置 WebView2 Runtime）。
+- **Windows 10/11 桌面单文件版**：前往 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-Desktop-v1.4.3-windows-x64.exe`，双击直接运行，带图形管理窗口与系统托盘（需系统内置 WebView2 Runtime）。
 - **Windows Server 专用版（免 WebView2）**：下载 `NetFile-Server-v1.4.3-windows-x64.exe`，**零 WebView2 依赖**，启动后自动开启仅限本机访问的图形管理台（默认 `http://127.0.0.1:8889`），在服务器远程桌面用浏览器即可获得与桌面端完全一致的管理界面。
 
-### Linux 服务器版（x64 / ARM64）
+### Linux 桌面版 & 服务器版（x64 / ARM64）
 
-从 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载对应架构的 `NetFile-Server-v1.4.3-linux-x64` 或 `NetFile-Server-v1.4.3-linux-arm64`：
+- **Ubuntu 等 Linux 桌面版**：下载 `NetFile-Desktop-v1.4.3-linux-x64`（或 `linux-arm64`），`chmod +x` 后直接运行（依赖系统 `libwebkit2gtk-4.1` 与 `libayatana-appindicator3`）。
+- **Linux 服务器版（零依赖）**：下载 `NetFile-Server-v1.4.3-linux-x64` 或 `NetFile-Server-v1.4.3-linux-arm64`：
 
 ```bash
 chmod +x NetFile-Server-v1.4.3-linux-x64

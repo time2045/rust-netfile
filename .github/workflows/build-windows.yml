@@ -54,7 +54,7 @@ jobs:
             throw "An unexpected WebView2Loader.dll was produced in the release directory."
           }
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item -LiteralPath $exe -Destination dist/netfile.exe
+          Copy-Item -LiteralPath $exe -Destination dist/netfile-desktop-windows-x64.exe
           Copy-Item -LiteralPath $srv -Destination dist/netfile-server-windows-x64.exe
           Get-ChildItem -LiteralPath dist | Select-Object Name, Length
 
@@ -63,16 +63,27 @@ jobs:
         with:
           name: netfile-windows-x64
           path: |
-            dist/netfile.exe
+            dist/netfile-desktop-windows-x64.exe
             dist/netfile-server-windows-x64.exe
           if-no-files-found: error
 
   linux-x64:
-    name: Linux x64 Server
+    name: Linux x64 (Desktop + Server)
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            pkg-config
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -86,26 +97,43 @@ jobs:
       - name: Build headless server (x64)
         run: cargo build --release --locked --no-default-features --bin netfile-server
 
-      - name: Stage binary
+      - name: Build Linux desktop (x64)
+        run: cargo build --release --locked --bin netfile
+
+      - name: Stage binaries
         run: |
           set -e
           mkdir -p dist
+          cp target/release/netfile dist/netfile-desktop-linux-x64
           cp target/release/netfile-server dist/netfile-server-linux-x64
-          ls -lh dist/netfile-server-linux-x64
+          ls -lh dist/
 
-      - name: Upload Linux x64 server
+      - name: Upload Linux x64 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: netfile-server-linux-x64
-          path: dist/netfile-server-linux-x64
+          name: netfile-linux-x64
+          path: |
+            dist/netfile-desktop-linux-x64
+            dist/netfile-server-linux-x64
           if-no-files-found: error
 
   linux-arm64:
-    name: Linux ARM64 Server
+    name: Linux ARM64 (Desktop + Server)
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            pkg-config
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -119,18 +147,24 @@ jobs:
       - name: Build headless server (ARM64)
         run: cargo build --release --locked --no-default-features --bin netfile-server
 
-      - name: Stage binary
+      - name: Build Linux desktop (ARM64)
+        run: cargo build --release --locked --bin netfile
+
+      - name: Stage binaries
         run: |
           set -e
           mkdir -p dist
+          cp target/release/netfile dist/netfile-desktop-linux-arm64
           cp target/release/netfile-server dist/netfile-server-linux-arm64
-          ls -lh dist/netfile-server-linux-arm64
+          ls -lh dist/
 
-      - name: Upload Linux ARM64 server
+      - name: Upload Linux ARM64 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: netfile-server-linux-arm64
-          path: dist/netfile-server-linux-arm64
+          name: netfile-linux-arm64
+          path: |
+            dist/netfile-desktop-linux-arm64
+            dist/netfile-server-linux-arm64
           if-no-files-found: error
 
   release:
@@ -147,25 +181,27 @@ jobs:
           name: netfile-windows-x64
           path: release/windows
 
-      - name: Download Linux x64 server
+      - name: Download Linux x64 artifacts
         uses: actions/download-artifact@v4
         with:
-          name: netfile-server-linux-x64
+          name: netfile-linux-x64
           path: release/linux-x64
 
-      - name: Download Linux ARM64 server
+      - name: Download Linux ARM64 artifacts
         uses: actions/download-artifact@v4
         with:
-          name: netfile-server-linux-arm64
+          name: netfile-linux-arm64
           path: release/linux-arm64
 
       - name: Prepare release files
         shell: bash
         run: |
           set -e
-          mv release/windows/netfile.exe "release/NetFile-${GITHUB_REF_NAME}.exe"
+          mv release/windows/netfile-desktop-windows-x64.exe "release/NetFile-Desktop-${GITHUB_REF_NAME}-windows-x64.exe"
           mv release/windows/netfile-server-windows-x64.exe "release/NetFile-Server-${GITHUB_REF_NAME}-windows-x64.exe"
+          mv release/linux-x64/netfile-desktop-linux-x64 "release/NetFile-Desktop-${GITHUB_REF_NAME}-linux-x64"
           mv release/linux-x64/netfile-server-linux-x64 "release/NetFile-Server-${GITHUB_REF_NAME}-linux-x64"
+          mv release/linux-arm64/netfile-desktop-linux-arm64 "release/NetFile-Desktop-${GITHUB_REF_NAME}-linux-arm64"
           mv release/linux-arm64/netfile-server-linux-arm64 "release/NetFile-Server-${GITHUB_REF_NAME}-linux-arm64"
           ls -lh release
 
@@ -176,16 +212,20 @@ jobs:
         with:
           name: NetFile ${{ github.ref_name }}
           files: |
-            release/NetFile-*.exe
-            release/NetFile-Server-*.exe
-            release/NetFile-Server-*-linux-*
+            release/NetFile-Desktop-*
+            release/NetFile-Server-*
           fail_on_unmatched_files: true
           body: |
             NetFile ${{ github.ref_name }}
 
-            ### 下载说明
+            ### 桌面管理版（带独立窗口与系统托盘）
 
-            - **Windows 10/11 桌面单文件版** (`NetFile-${{ github.ref_name }}.exe`)：带桌面管理窗口与系统托盘（需系统内置 WebView2 Runtime）。
-            - **Windows Server 服务器版** (`NetFile-Server-${{ github.ref_name }}-windows-x64.exe`)：**零 WebView2 依赖**，自带仅限本机 `127.0.0.1:8889` 访问的浏览器图形管理台，Windows Server 2016/2019/2022 开箱即用。
-            - **Linux x64 服务器版** (`NetFile-Server-${{ github.ref_name }}-linux-x64`)：x86_64 服务器 / NAS 适用，自带本机 `127.0.0.1:8889` 图形管理台。
-            - **Linux ARM64 服务器版** (`NetFile-Server-${{ github.ref_name }}-linux-arm64`)：ARM64 服务器 / 树莓派 / 国产 ARM 设备适用。
+            - **Windows x64**：`NetFile-Desktop-${{ github.ref_name }}-windows-x64.exe`（需系统内置 WebView2 Runtime）
+            - **Linux x64（Ubuntu 等）**：`NetFile-Desktop-${{ github.ref_name }}-linux-x64`（需系统已安装 `libwebkit2gtk-4.1`）
+            - **Linux ARM64**：`NetFile-Desktop-${{ github.ref_name }}-linux-arm64`
+
+            ### 服务器版（零 GUI / 零 WebView2 依赖，自带本机 `127.0.0.1:8889` 图形管理台）
+
+            - **Windows Server x64**：`NetFile-Server-${{ github.ref_name }}-windows-x64.exe`
+            - **Linux x64**：`NetFile-Server-${{ github.ref_name }}-linux-x64`
+            - **Linux ARM64**：`NetFile-Server-${{ github.ref_name }}-linux-arm64`

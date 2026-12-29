@@ -69,12 +69,13 @@ By design, **administration and file access are strictly separated**: server con
 
 ### Windows Desktop & Windows Server
 
-- **Windows 10/11 Desktop (Single EXE)**: Download `NetFile-v1.4.3.exe` from [Releases](https://github.com/time2045/rust-netfile/releases/latest) and double-click to run with native desktop console & system tray (requires WebView2 Runtime).
+- **Windows 10/11 Desktop (Single EXE)**: Download `NetFile-Desktop-v1.4.3-windows-x64.exe` from [Releases](https://github.com/time2045/rust-netfile/releases/latest) and double-click to run with native desktop console & system tray (requires WebView2 Runtime).
 - **Windows Server Edition (No WebView2)**: Download `NetFile-Server-v1.4.3-windows-x64.exe` — **zero WebView2 dependency**. Automatically launches a loopback-only (`http://127.0.0.1:8889`) web management console matching the full desktop UI.
 
-### Linux Server (x64 / ARM64)
+### Linux Desktop & Server (x64 / ARM64)
 
-Download `NetFile-Server-v1.4.3-linux-x64` or `NetFile-Server-v1.4.3-linux-arm64` from [Releases](https://github.com/time2045/rust-netfile/releases/latest):
+- **Linux Desktop (Ubuntu, etc.)**: Download `NetFile-Desktop-v1.4.3-linux-x64` (or `linux-arm64`), `chmod +x`, and run directly (requires system `libwebkit2gtk-4.1` & `libayatana-appindicator3`).
+- **Linux Server (Zero GUI Dependency)**: Download `NetFile-Server-v1.4.3-linux-x64` or `NetFile-Server-v1.4.3-linux-arm64`:
 
 ```bash
 chmod +x NetFile-Server-v1.4.3-linux-x64
