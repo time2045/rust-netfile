@@ -1169,7 +1169,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.4.0",
+  version: "1.4.1",
   shares: [
     { id: "a1b2c3d4e5f6", name: "产品手册.pdf", rel_path: "资料/产品手册.pdf", is_dir: false, created_time: "2026-12-24 10:00:00", expires_time: "2026-12-25 10:00:00", max_downloads: 5, downloads: 1, has_code: true, expired: false, exhausted: false, note: "客户预览" },
   ],

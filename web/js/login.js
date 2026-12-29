@@ -7,6 +7,9 @@
   const errorBox = document.getElementById("errorBox");
   const countdown = document.getElementById("countdown");
   const lockNotice = document.getElementById("lockNotice");
+  const lockRefreshBtn = document.getElementById("lockRefreshBtn");
+  const loginHeading = document.getElementById("loginHeading");
+  const loginSub = document.getElementById("loginSub");
   let locked = false;
   let blocked = false;
   let timer = null;
@@ -54,10 +57,25 @@
 
   function showLocked() {
     locked = true;
+    hideError();
+    countdown.classList.add("hidden");
+    form.classList.add("hidden");
     lockNotice.classList.remove("hidden");
+    if (lockRefreshBtn) lockRefreshBtn.classList.remove("hidden");
+    if (loginHeading) loginHeading.textContent = "服务已锁定";
+    if (loginSub) loginSub.textContent = "当前已暂停网页访问，解锁后刷新页面即可恢复";
+    password.value = "";
     password.disabled = true;
+    if (togglePwd) togglePwd.disabled = true;
     button.disabled = true;
     button.textContent = "服务已锁定";
+  }
+
+  if (lockRefreshBtn) {
+    lockRefreshBtn.addEventListener("click", () => location.reload());
+  }
+  if (window.NB_APP && window.NB_APP.locked) {
+    showLocked();
   }
 
   function startCountdown(seconds, message) {

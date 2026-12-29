@@ -187,9 +187,22 @@ pub fn setup(app: &AppHandle, state: SharedState) -> Result<(), String> {
             "lock" => menu_state.set_locked(true),
             "unlock" => menu_state.set_locked(false),
             "quit" => {
-                EXITING.store(true, Ordering::SeqCst);
-                menu_state.shutdown_now();
-                app.exit(0);
+                if EXITING.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+                let stop_state = menu_state.clone();
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        stop_state.stop_server(),
+                    )
+                    .await;
+                    handle.exit(0);
+                });
             }
             _ => {}
         })

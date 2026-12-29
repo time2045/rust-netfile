@@ -68,7 +68,7 @@
         <div class="brand-logo" aria-hidden="true"><svg class="brand-svg" viewBox="0 0 64 64"><rect x="3" y="3" width="58" height="58" rx="14" fill="url(#nbBg)"/><rect x="3" y="3" width="58" height="58" rx="14" fill="url(#nbShine)"/><path d="M14 21.5A4.5 4.5 0 0 1 18.5 17h8.2c1.2 0 2.3.5 3.1 1.4l1.8 2H45.5A4.5 4.5 0 0 1 50 24.9V43a4.5 4.5 0 0 1-4.5 4.5h-27A4.5 4.5 0 0 1 14 43V21.5Z" fill="#bae6fd"/><rect x="14" y="23" width="36" height="24.5" rx="4.5" fill="#ffffff"/><path d="M26.5 41.5V29.5m0 0-4.2 4.2m4.2-4.2 4.2 4.2" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M37.5 29v12m0 0-4.2-4.2m4.2 4.2 4.2-4.2" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
         <div class="brand-text">
           <strong>NetFile</strong>
-          <span id="appVersion">v1.4.0</span>
+          <span id="appVersion">v1.4.1</span>
         </div>
       </a>
       <div class="topbar-actions">
@@ -265,6 +265,12 @@
         <span class="muted" id="previewCounter">1 / 1</span>
         <button class="btn btn-secondary btn-sm" type="button" id="previewNext">下一张 ›</button>
       </div>
+      <div class="preview-img-tools hidden" id="previewImgTools">
+        <button class="btn btn-secondary btn-sm" type="button" id="previewZoomOut" title="缩小">−</button>
+        <button class="btn btn-secondary btn-sm" type="button" id="previewZoomReset" title="重置缩放">100%</button>
+        <button class="btn btn-secondary btn-sm" type="button" id="previewZoomIn" title="放大">+</button>
+        <button class="btn btn-secondary btn-sm" type="button" id="previewRotate" title="向右旋转 90°">旋转</button>
+      </div>
       <div class="preview-btns">
         <button class="btn btn-secondary hidden" type="button" id="previewMdRaw">源码</button>
         <button class="btn btn-secondary hidden" type="button" id="previewEdit"><svg class="icon"><use href="#i-edit"/></svg>编辑</button>
@@ -344,8 +350,12 @@
       <label class="field"><span>分享备注（可选）</span><input type="text" id="shareNoteInput" maxlength="120" autocomplete="off" placeholder="给接收人的说明"></label>
     </div>
     <div class="share-result hidden" id="shareCreatedBox">
-      <span class="muted">分享链接已生成，局域网设备可直接打开：</span>
+      <span class="muted">分享链接已生成，局域网设备可直接打开或扫码下载：</span>
       <input type="text" id="shareResultUrl" readonly>
+      <div class="share-qr-wrap">
+        <div class="share-qr" id="shareQrBox"></div>
+        <span class="muted">手机扫描二维码直达下载页</span>
+      </div>
     </div>
     <div class="modal-actions">
       <button class="btn btn-secondary" data-close="shareCreateModal">关闭</button>
@@ -389,16 +399,76 @@
 </div>
 
 <div class="modal" id="speedModal">
-  <div class="modal-box modal-sm">
-    <div class="modal-head"><h3>网络测速</h3><button class="icon-btn" data-close="speedModal"><svg class="icon"><use href="#i-close"/></svg></button></div>
-    <div class="speed-rows">
-      <div class="speed-row"><span>延迟</span><b id="speedPing">—</b><em id="speedPingSub"></em></div>
-      <div class="speed-row"><span>下载</span><b id="speedDown">—</b><em id="speedDownSub"></em></div>
-      <div class="speed-row"><span>上传</span><b id="speedUp">—</b><em id="speedUpSub"></em></div>
+  <div class="modal-box speed-modal-box">
+    <div class="modal-head">
+      <h3>网络测速</h3>
+      <button class="icon-btn" data-close="speedModal" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
     </div>
-    <div class="meter"><span id="speedBar"></span></div>
+
+    <div class="speed-conn" id="speedConn">
+      <span>本机 IP <b id="speedClientIp">—</b></span>
+      <span class="speed-conn-sep">→</span>
+      <span>服务端 <b id="speedServerHost">—</b></span>
+    </div>
+
+    <div class="speed-hero">
+      <div class="speed-live">
+        <div class="speed-stage" id="speedStage">准备就绪</div>
+        <div class="speed-live-num"><b id="speedLiveVal">0.0</b><span id="speedLiveUnit">MB/s</span></div>
+      </div>
+      <div class="speed-toggles">
+        <div class="segmented speed-seg" id="speedUnitSwitch" role="group" aria-label="速率单位">
+          <button type="button" data-unit="mbs" class="active">MB/s</button>
+          <button type="button" data-unit="mbps">Mbps</button>
+        </div>
+        <div class="segmented speed-seg" id="speedModeSwitch" role="group" aria-label="连接线程">
+          <button type="button" data-threads="1">单线程</button>
+          <button type="button" data-threads="3" class="active">多线程</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="speed-chart-wrap">
+      <div class="speed-legend">
+        <span><i class="lg-dot lg-down"></i>下载</span>
+        <span><i class="lg-dot lg-up"></i>上传</span>
+      </div>
+      <canvas id="speedCanvas" height="124"></canvas>
+    </div>
+
+    <div class="speed-cards">
+      <div class="speed-card" id="cardPing">
+        <span class="sc-label">延迟</span>
+        <b class="sc-val" id="speedPing">—</b>
+        <em class="sc-sub" id="speedPingSub">等待测量</em>
+      </div>
+      <div class="speed-card" id="cardDown">
+        <span class="sc-label">下载</span>
+        <b class="sc-val" id="speedDown">—</b>
+        <em class="sc-sub" id="speedDownSub">等待测量</em>
+      </div>
+      <div class="speed-card" id="cardUp">
+        <span class="sc-label">上传</span>
+        <b class="sc-val" id="speedUp">—</b>
+        <em class="sc-sub" id="speedUpSub">等待测量</em>
+      </div>
+    </div>
+
+    <div class="meter speed-meter"><span id="speedBar"></span></div>
     <p class="speed-verdict" id="speedVerdict"></p>
-    <div class="modal-actions"><button class="btn btn-secondary" data-close="speedModal">关闭</button><button class="btn" id="btnRunSpeed"><svg class="icon"><use href="#i-speed"/></svg>开始测速</button></div>
+
+    <div class="speed-history hidden" id="speedHistoryWrap">
+      <div class="speed-history-title">最近测速对比</div>
+      <div class="speed-history-list" id="speedHistoryList"></div>
+    </div>
+
+    <div class="modal-actions speed-actions">
+      <button class="btn btn-secondary btn-sm hidden" type="button" id="btnCopySpeed"><svg class="icon"><use href="#i-copy"/></svg>复制报告</button>
+      <div class="speed-actions-right">
+        <button class="btn btn-secondary" data-close="speedModal">关闭</button>
+        <button class="btn" id="btnRunSpeed" type="button"><svg class="icon"><use href="#i-speed"/></svg><span>开始测速</span></button>
+      </div>
+    </div>
   </div>
 </div>
 

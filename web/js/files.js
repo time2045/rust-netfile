@@ -8,6 +8,7 @@ import {
 import { initUpload, uploadFiles } from "./upload.js";
 import { initSpeedTest } from "./speed.js";
 import { initNotes } from "./notes.js";
+import { createQrSvg } from "./qrcode.js";
 
 const MAX_THUMB_BYTES = 15 * 1024 * 1024;
 const KIND_LABELS = {
@@ -853,6 +854,16 @@ async function submitShareCreate() {
     });
     const fullUrl = location.origin + data.url_path;
     $("#shareResultUrl").value = fullUrl;
+    const qrBox = $("#shareQrBox");
+    if (qrBox) {
+      qrBox.innerHTML = "";
+      try {
+        qrBox.appendChild(createQrSvg(fullUrl, 156));
+        qrBox.parentElement?.classList.remove("hidden");
+      } catch (e) {
+        qrBox.parentElement?.classList.add("hidden");
+      }
+    }
     $("#shareCreateForm").classList.add("hidden");
     $("#shareCreatedBox").classList.remove("hidden");
     btn.classList.add("hidden");

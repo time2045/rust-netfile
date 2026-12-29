@@ -122,7 +122,11 @@ pub async fn logout(
     with_cookie(response, auth::clear_session_cookie(secure))
 }
 
-pub async fn ping(state: State<SharedState>, headers: HeaderMap) -> Json<serde_json::Value> {
+pub async fn ping(
+    state: State<SharedState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Json<serde_json::Value> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
@@ -132,6 +136,11 @@ pub async fn ping(state: State<SharedState>, headers: HeaderMap) -> Json<serde_j
         .and_then(|value| auth::verify_role_session(&cfg.secret, &cfg.auth_epoch, &value))
         .map(|(r, _)| r)
         .unwrap_or(auth::SessionRole::Admin);
+    let ip = auth::client_ip(&headers, &addr);
+    let port = {
+        let p = state.bound_port.load(std::sync::atomic::Ordering::Relaxed);
+        if p == 0 { cfg.port } else { p }
+    };
     Json(json!({
         "success": true,
         "t": now,
@@ -139,5 +148,7 @@ pub async fn ping(state: State<SharedState>, headers: HeaderMap) -> Json<serde_j
         "read_only": cfg.read_only || role.is_guest(),
         "role": role.as_str(),
         "version": config::APP_VERSION,
+        "client_ip": ip,
+        "server_port": port,
     }))
 }

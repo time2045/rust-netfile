@@ -73,6 +73,10 @@ pub fn static_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "application/javascript; charset=utf-8",
             include_bytes!("../../web/js/share.js").as_slice(),
         ),
+        "js/qrcode.js" => (
+            "application/javascript; charset=utf-8",
+            include_bytes!("../../web/js/qrcode.js").as_slice(),
+        ),
         _ => return None,
     })
 }

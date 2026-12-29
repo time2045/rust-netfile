@@ -22,6 +22,8 @@ const ctx = {
   mdRaw: false,
   truncated: false,
   originalText: "",
+  imgScale: 1,
+  imgRotate: 0,
   onExtract: null,
   onSaved: null,
 };
@@ -53,7 +55,10 @@ function resetExtraControls() {
   ctx.dirty = false;
   ctx.mdRaw = false;
   ctx.truncated = false;
+  ctx.imgScale = 1;
+  ctx.imgRotate = 0;
   $("#previewNav")?.classList.add("hidden");
+  $("#previewImgTools")?.classList.add("hidden");
   $("#previewOpenTab")?.classList.add("hidden");
   $("#previewMdRaw")?.classList.add("hidden");
   $("#previewEdit")?.classList.add("hidden");
@@ -324,7 +329,14 @@ export async function openPreview(item, { gallery = [], onExtract = null, onSave
     const img = el("img");
     img.src = inlineUrl(item.rel_path);
     img.alt = item.name;
+    img.addEventListener("dblclick", () => {
+      ctx.imgScale = 1;
+      ctx.imgRotate = 0;
+      applyImgTransform();
+    });
     body.appendChild(img);
+    $("#previewImgTools")?.classList.remove("hidden");
+    applyImgTransform();
     updateGalleryControls();
     return;
   }
@@ -444,6 +456,20 @@ function stopPreviewMedia() {
   $$("iframe", body).forEach((node) => node.removeAttribute("src"));
 }
 
+function applyImgTransform() {
+  const img = $("#previewBody img");
+  if (img) {
+    img.style.transform = `scale(${ctx.imgScale.toFixed(2)}) rotate(${ctx.imgRotate}deg)`;
+  }
+  const resetBtn = $("#previewZoomReset");
+  if (resetBtn) resetBtn.textContent = Math.round(ctx.imgScale * 100) + "%";
+}
+
+function adjustImgZoom(delta) {
+  ctx.imgScale = Math.min(4, Math.max(0.25, Math.round((ctx.imgScale + delta) * 100) / 100));
+  applyImgTransform();
+}
+
 export function initPreviewCleanup() {
   const modal = $("#previewModal");
   new MutationObserver(() => {
@@ -452,6 +478,22 @@ export function initPreviewCleanup() {
 
   $("#previewPrev")?.addEventListener("click", () => stepGallery(-1));
   $("#previewNext")?.addEventListener("click", () => stepGallery(1));
+  $("#previewZoomIn")?.addEventListener("click", () => adjustImgZoom(0.25));
+  $("#previewZoomOut")?.addEventListener("click", () => adjustImgZoom(-0.25));
+  $("#previewZoomReset")?.addEventListener("click", () => {
+    ctx.imgScale = 1;
+    ctx.imgRotate = 0;
+    applyImgTransform();
+  });
+  $("#previewRotate")?.addEventListener("click", () => {
+    ctx.imgRotate = (ctx.imgRotate + 90) % 360;
+    applyImgTransform();
+  });
+  $("#previewBody")?.addEventListener("wheel", (event) => {
+    if (!$("#previewBody img")) return;
+    event.preventDefault();
+    adjustImgZoom(event.deltaY < 0 ? 0.15 : -0.15);
+  }, { passive: false });
   $("#previewCopyLink")?.addEventListener("click", async () => {
     if (!ctx.item) return;
     const fullUrl = location.origin + downloadUrl(ctx.item.rel_path);

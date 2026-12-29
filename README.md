@@ -2,7 +2,7 @@
 
 [![Build & Release](https://github.com/time2045/rust-netfile/actions/workflows/build-windows.yml/badge.svg)](https://github.com/time2045/rust-netfile/actions/workflows/build-windows.yml)
 
-当前版本：v1.4.0 · [下载最新版](https://github.com/time2045/rust-netfile/releases/latest)
+当前版本：v1.4.1 · [下载最新版](https://github.com/time2045/rust-netfile/releases/latest)
 
 面向局域网的文件共享与轻量文件服务器：Windows 桌面端（Tauri 管理控制台 + 系统托盘）与 Linux 无界面服务共用同一套 Rust 内核。**桌面端负责服务器配置、日志、回收站、临时分享与安全控制；Web 页面只提供文件操作**，不暴露任何管理接口。单可执行文件、无须数据库、无须 Nginx 即可运行。
 
@@ -53,7 +53,7 @@ Description=NetFile Server
 After=network.target
 
 [Service]
-ExecStart=/opt/nb/NetFile-Server-v1.4.0-linux-x64 --port 8888 --dir /srv/share
+ExecStart=/opt/nb/NetFile-Server-v1.4.1-linux-x64 --port 8888 --dir /srv/share
 Restart=on-failure
 WorkingDirectory=/opt/nb
 
@@ -190,14 +190,14 @@ cargo build --release
 - 推送 `v*` 标签（或手动触发 `workflow_dispatch`）时自动编译、运行测试并创建 Release：
 
 ```bash
-git tag v1.4.0
-git push origin v1.4.0
+git tag v1.4.1
+git push origin v1.4.1
 ```
 
 构建产物：
 
-- `NetFile-v1.4.0.exe`：Windows 单文件桌面版（已校验不依赖旁加载 `WebView2Loader.dll`）。
-- `NetFile-Server-v1.4.0-linux-x64`：Linux 单文件命令行服务。
+- `NetFile-v1.4.1.exe`：Windows 单文件桌面版（已校验不依赖旁加载 `WebView2Loader.dll`）。
+- `NetFile-Server-v1.4.1-linux-x64`：Linux 单文件命令行服务。
 
 ## 项目结构
 

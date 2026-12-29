@@ -1,5 +1,6 @@
 /target/
 /dist/
 /.testdata/
+/.mcp-trash/
 *.zip
 /.cargo/config.toml.bak
