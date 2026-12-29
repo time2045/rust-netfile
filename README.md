@@ -69,7 +69,7 @@
 
 ### Windows 桌面单文件版
 
-1. 前往 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-v1.4.1.exe`。
+1. 前往 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-v1.4.2.exe`。
 2. 双击直接运行，无需安装，首次启动自动拉起 Web 服务并常驻系统托盘。
 3. 在桌面端「概览」复制局域网推荐地址或扫码，手机/同事浏览器打开即可互传文件。
 
@@ -77,11 +77,11 @@
 
 ### Linux 无界面服务版
 
-从 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-Server-v1.4.1-linux-x64`：
+从 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-Server-v1.4.2-linux-x64`：
 
 ```bash
-chmod +x NetFile-Server-v1.4.1-linux-x64
-./NetFile-Server-v1.4.1-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
+chmod +x NetFile-Server-v1.4.2-linux-x64
+./NetFile-Server-v1.4.2-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
 ```
 
 <details>
@@ -93,7 +93,7 @@ Description=NetFile Server
 After=network.target
 
 [Service]
-ExecStart=/opt/netfile/NetFile-Server-v1.4.1-linux-x64 --port 8888 --dir /srv/share
+ExecStart=/opt/netfile/NetFile-Server-v1.4.2-linux-x64 --port 8888 --dir /srv/share
 Restart=on-failure
 WorkingDirectory=/opt/netfile
 

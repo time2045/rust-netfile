@@ -385,6 +385,7 @@ async fn config_js(
         "role": role.as_str(),
         "conflict_mode": cfg.conflict_mode.as_str(),
         "upload_limit_bytes": crate::config::upload_limit_bytes(&cfg),
+        "file_types": cfg.file_types,
     })
     .to_string();
     let script = format!("window.NB_APP = {body};");

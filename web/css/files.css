@@ -86,7 +86,7 @@
 .cselect-caret { width: 14px; height: 14px; color: var(--text-2); flex-shrink: 0; transition: transform 0.15s; }
 .cselect.open .cselect-caret { transform: rotate(180deg); color: var(--primary); }
 .cselect-menu {
-  position: fixed; z-index: 1500; min-width: 118px; max-height: 260px; overflow-y: auto;
+  position: fixed; z-index: 1500; min-width: 118px; max-height: 320px; overflow-y: auto;
   padding: 4px; background: var(--surface); border: 1px solid var(--border);
   border-radius: 9px; box-shadow: var(--shadow-lg);
   display: flex; flex-direction: column; gap: 2px;
@@ -311,6 +311,7 @@
   padding: 12px;
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
 }
+.preview-body.is-image { overflow: hidden; }
 .preview-body img, .preview-body video { max-width: 100%; max-height: 66dvh; border-radius: 6px; display: block; margin: auto; }
 .preview-body audio { width: 100%; margin: auto 0; }
 .preview-body pre {
@@ -330,7 +331,8 @@
 
 .speed-modal-box { max-width: 560px; }
 .preview-img-tools { display: inline-flex; align-items: center; gap: 4px; }
-.preview-body img { transition: transform 0.14s ease; transform-origin: center center; user-select: none; }
+.preview-body img { transition: transform 0.14s ease; transform-origin: center center; user-select: none; cursor: grab; -webkit-user-drag: none; }
+.preview-body img.is-dragging { transition: none; cursor: grabbing; }
 .share-qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; }
 .share-qr { padding: 10px; background: #ffffff; border: 1px solid var(--border); border-radius: 10px; line-height: 0; }
 .share-qr svg { width: 156px; height: 156px; display: block; }

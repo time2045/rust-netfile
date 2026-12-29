@@ -69,7 +69,7 @@ By design, **administration and file access are strictly separated**: server con
 
 ### Windows Desktop (Single EXE)
 
-1. Download `NetFile-v1.4.1.exe` from [Releases](https://github.com/time2045/rust-netfile/releases/latest).
+1. Download `NetFile-v1.4.2.exe` from [Releases](https://github.com/time2045/rust-netfile/releases/latest).
 2. Double-click to run — no installation needed. The web service starts automatically and minimizes to the system tray when closed.
 3. Copy the recommended LAN URL or scan the QR code from the Overview tab to open the Web UI on any device.
 
@@ -77,11 +77,11 @@ By design, **administration and file access are strictly separated**: server con
 
 ### Linux Headless Server
 
-Download `NetFile-Server-v1.4.1-linux-x64` from [Releases](https://github.com/time2045/rust-netfile/releases/latest):
+Download `NetFile-Server-v1.4.2-linux-x64` from [Releases](https://github.com/time2045/rust-netfile/releases/latest):
 
 ```bash
-chmod +x NetFile-Server-v1.4.1-linux-x64
-./NetFile-Server-v1.4.1-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
+chmod +x NetFile-Server-v1.4.2-linux-x64
+./NetFile-Server-v1.4.2-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
 ```
 
 <details>
@@ -93,7 +93,7 @@ Description=NetFile Server
 After=network.target
 
 [Service]
-ExecStart=/opt/netfile/NetFile-Server-v1.4.1-linux-x64 --port 8888 --dir /srv/share
+ExecStart=/opt/netfile/NetFile-Server-v1.4.2-linux-x64 --port 8888 --dir /srv/share
 Restart=on-failure
 WorkingDirectory=/opt/netfile
 

@@ -189,13 +189,25 @@ export function toast(message, type = "error", timeout = 3800) {
   }, timeout);
 }
 
+const modalGuards = new Map();
+export function setModalCloseGuard(id, fn) {
+  modalGuards.set(id, fn);
+}
+
 export function openModal(id) {
+  closeWebSelect();
   const modal = document.getElementById(id);
   if (!modal) return;
   modal.classList.add("open");
   document.body.classList.add("modal-open");
 }
-export function closeModal(id) {
+export async function closeModal(id) {
+  closeWebSelect();
+  const guard = modalGuards.get(id);
+  if (guard) {
+    const allow = await guard();
+    if (!allow) return;
+  }
   const modal = document.getElementById(id);
   if (!modal) return;
   modal.classList.remove("open");
@@ -335,7 +347,10 @@ function bindWebSelectGlobals() {
     }
   });
   window.addEventListener("resize", closeWebSelect);
-  window.addEventListener("scroll", closeWebSelect, true);
+  window.addEventListener("scroll", (e) => {
+    if (activeWebSelect && activeWebSelect.menu.contains(e.target)) return;
+    closeWebSelect();
+  }, true);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeWebSelect();
   });
@@ -402,6 +417,7 @@ export function enhanceSelects(root = document) {
         const item = document.createElement("button");
         item.type = "button";
         item.className = "cselect-opt" + (opt.value === select.value ? " active" : "");
+        if (opt.title) item.title = opt.title;
         const span = document.createElement("span");
         span.textContent = opt.textContent;
         item.appendChild(span);

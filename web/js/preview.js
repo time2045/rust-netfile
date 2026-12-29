@@ -1,6 +1,6 @@
 import {
-  NB, $, $$, api, closeModal, confirmDialog, copyText, el, extensionOf, formatSize, icon, openModal, rootUrl,
-  showLockScreen, toast,
+  NB, $, $$, api, closeModal, confirmDialog, copyText, el, extensionOf, formatSize, icon, openModal,
+  rootUrl, setModalCloseGuard, showLockScreen, toast,
 } from "./core.js";
 
 const IMAGE_EXTS = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "ico"];
@@ -24,6 +24,8 @@ const ctx = {
   originalText: "",
   imgScale: 1,
   imgRotate: 0,
+  imgX: 0,
+  imgY: 0,
   onExtract: null,
   onSaved: null,
 };
@@ -57,6 +59,8 @@ function resetExtraControls() {
   ctx.truncated = false;
   ctx.imgScale = 1;
   ctx.imgRotate = 0;
+  ctx.imgX = 0;
+  ctx.imgY = 0;
   $("#previewNav")?.classList.add("hidden");
   $("#previewImgTools")?.classList.add("hidden");
   $("#previewOpenTab")?.classList.add("hidden");
@@ -323,16 +327,46 @@ export async function openPreview(item, { gallery = [], onExtract = null, onSave
   $("#previewDownload").href = downloadUrl(item.rel_path);
   const body = $("#previewBody");
   body.innerHTML = "";
+  body.classList.toggle("is-image", IMAGE_EXTS.includes(ext));
   openModal("previewModal");
 
   if (IMAGE_EXTS.includes(ext)) {
     const img = el("img");
     img.src = inlineUrl(item.rel_path);
     img.alt = item.name;
+    img.draggable = false;
+    img.addEventListener("dragstart", (e) => e.preventDefault());
     img.addEventListener("dblclick", () => {
-      ctx.imgScale = 1;
-      ctx.imgRotate = 0;
-      applyImgTransform();
+      resetImgTransform();
+    });
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let baseX = 0;
+    let baseY = 0;
+    img.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      baseX = ctx.imgX;
+      baseY = ctx.imgY;
+      img.classList.add("is-dragging");
+      const onMove = (ev) => {
+        if (!dragging) return;
+        ctx.imgX = baseX + (ev.clientX - startX);
+        ctx.imgY = baseY + (ev.clientY - startY);
+        applyImgTransform();
+      };
+      const onUp = () => {
+        dragging = false;
+        img.classList.remove("is-dragging");
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
     });
     body.appendChild(img);
     $("#previewImgTools")?.classList.remove("hidden");
@@ -456,10 +490,18 @@ function stopPreviewMedia() {
   $$("iframe", body).forEach((node) => node.removeAttribute("src"));
 }
 
+function resetImgTransform() {
+  ctx.imgScale = 1;
+  ctx.imgRotate = 0;
+  ctx.imgX = 0;
+  ctx.imgY = 0;
+  applyImgTransform();
+}
+
 function applyImgTransform() {
   const img = $("#previewBody img");
   if (img) {
-    img.style.transform = `scale(${ctx.imgScale.toFixed(2)}) rotate(${ctx.imgRotate}deg)`;
+    img.style.transform = `translate(${ctx.imgX}px, ${ctx.imgY}px) scale(${ctx.imgScale.toFixed(2)}) rotate(${ctx.imgRotate}deg)`;
   }
   const resetBtn = $("#previewZoomReset");
   if (resetBtn) resetBtn.textContent = Math.round(ctx.imgScale * 100) + "%";
@@ -472,19 +514,31 @@ function adjustImgZoom(delta) {
 
 export function initPreviewCleanup() {
   const modal = $("#previewModal");
+  setModalCloseGuard("previewModal", async () => {
+    if (ctx.editing && ctx.dirty) {
+      const choice = await confirmDialog({
+        title: "放弃修改",
+        message: "当前文本有未保存的修改，确定关闭并放弃吗？",
+        okText: "放弃修改",
+      });
+      if (choice !== "ok") return false;
+      ctx.editing = false;
+      ctx.dirty = false;
+    }
+    return true;
+  });
   new MutationObserver(() => {
-    if (!modal.classList.contains("open")) stopPreviewMedia();
+    if (!modal.classList.contains("open")) {
+      stopPreviewMedia();
+      $("#previewBody")?.classList.remove("is-image");
+    }
   }).observe(modal, { attributes: true, attributeFilter: ["class"] });
 
   $("#previewPrev")?.addEventListener("click", () => stepGallery(-1));
   $("#previewNext")?.addEventListener("click", () => stepGallery(1));
   $("#previewZoomIn")?.addEventListener("click", () => adjustImgZoom(0.25));
   $("#previewZoomOut")?.addEventListener("click", () => adjustImgZoom(-0.25));
-  $("#previewZoomReset")?.addEventListener("click", () => {
-    ctx.imgScale = 1;
-    ctx.imgRotate = 0;
-    applyImgTransform();
-  });
+  $("#previewZoomReset")?.addEventListener("click", resetImgTransform);
   $("#previewRotate")?.addEventListener("click", () => {
     ctx.imgRotate = (ctx.imgRotate + 90) % 360;
     applyImgTransform();
@@ -546,7 +600,7 @@ export function initPreviewCleanup() {
     }
   }, { passive: true });
   body?.addEventListener("touchend", (event) => {
-    if (ctx.editing || ctx.gallery.length <= 1 || !event.changedTouches.length) return;
+    if (ctx.editing || ctx.imgScale > 1.01 || ctx.gallery.length <= 1 || !event.changedTouches.length) return;
     const dx = event.changedTouches[0].clientX - touchX;
     const dy = event.changedTouches[0].clientY - touchY;
     if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) stepGallery(dx < 0 ? 1 : -1);

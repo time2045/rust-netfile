@@ -72,6 +72,106 @@ impl ZipCompress {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTypeFilter {
+    pub key: String,
+    pub label: String,
+    pub exts: Vec<String>,
+}
+
+pub fn default_file_types() -> Vec<FileTypeFilter> {
+    let mk = |key: &str, label: &str, exts: &[&str]| FileTypeFilter {
+        key: key.to_string(),
+        label: label.to_string(),
+        exts: exts.iter().map(|s| (*s).to_string()).collect(),
+    };
+    vec![
+        mk(
+            "image",
+            "图片",
+            &["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico", "heic", "tif", "tiff", "avif"],
+        ),
+        mk(
+            "video",
+            "视频",
+            &["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ogv"],
+        ),
+        mk(
+            "audio",
+            "音频",
+            &["mp3", "wav", "flac", "aac", "ogg", "m4a", "wma"],
+        ),
+        mk(
+            "doc",
+            "文档",
+            &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "rtf"],
+        ),
+        mk(
+            "code",
+            "代码与文本",
+            &[
+                "html", "htm", "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "py", "css", "scss",
+                "less", "json", "xml", "yml", "yaml", "sh", "bat", "cmd", "ps1", "c", "cpp", "h",
+                "hpp", "java", "kt", "go", "sql", "toml", "ini", "conf", "cfg", "env", "log",
+                "php", "vue", "rb", "lua", "swift",
+            ],
+        ),
+        mk(
+            "archive",
+            "压缩包",
+            &["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"],
+        ),
+    ]
+}
+
+pub fn sanitize_file_types(list: &[FileTypeFilter]) -> Vec<FileTypeFilter> {
+    let mut out: Vec<FileTypeFilter> = Vec::new();
+    let mut used_keys: Vec<String> = Vec::new();
+    for (idx, item) in list.iter().take(24).enumerate() {
+        let label = item.label.trim().chars().take(24).collect::<String>();
+        if label.is_empty() {
+            continue;
+        }
+        let mut exts: Vec<String> = Vec::new();
+        for raw in &item.exts {
+            for part in raw.split(|c: char| c == ',' || c == '，' || c == ';' || c.is_whitespace()) {
+                let clean = part.trim().trim_start_matches('.').to_ascii_lowercase();
+                if !clean.is_empty()
+                    && clean.len() <= 16
+                    && clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '_')
+                    && !exts.contains(&clean)
+                {
+                    exts.push(clean);
+                }
+            }
+        }
+        if exts.is_empty() {
+            continue;
+        }
+        let raw_key: String = item
+            .key
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(24)
+            .collect();
+        let mut key = if raw_key.is_empty() || raw_key == "all" || raw_key == "dir" {
+            format!("type_{}", idx + 1)
+        } else {
+            raw_key
+        };
+        let mut n = 2usize;
+        while used_keys.contains(&key) {
+            key = format!("type_{}_{}", idx + 1, n);
+            n += 1;
+        }
+        used_keys.push(key.clone());
+        out.push(FileTypeFilter { key, label, exts });
+    }
+    out
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -91,6 +191,8 @@ pub struct AppConfig {
     pub login_block_minutes: u32,
     pub auto_start: bool,
     pub read_only: bool,
+    #[serde(default = "default_file_types")]
+    pub file_types: Vec<FileTypeFilter>,
     pub secret: String,
     pub auth_epoch: String,
 }
@@ -114,6 +216,7 @@ impl Default for AppConfig {
             login_block_minutes: 10,
             auto_start: true,
             read_only: false,
+            file_types: default_file_types(),
             secret: default_secret(),
             auth_epoch: default_auth_epoch(),
         }
@@ -304,6 +407,7 @@ pub fn validate(cfg: &mut AppConfig, data_dir: &Path) -> Result<(), String> {
     if cfg.upload_limit_mb > 10 * 1024 * 1024 {
         return Err("上传限制过大（最大 10 TB）".into());
     }
+    cfg.file_types = sanitize_file_types(&cfg.file_types);
     if !(1..=3650).contains(&cfg.recycle_days) {
         return Err("回收站保留天数必须在 1-3650 之间".into());
     }

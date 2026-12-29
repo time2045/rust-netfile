@@ -164,6 +164,7 @@
       <div class="settings-tabs">
         <div class="segmented" id="settingsTabs" role="tablist">
           <button type="button" data-tab="basic" class="active">基础与存储</button>
+          <button type="button" data-tab="types">文件类型</button>
           <button type="button" data-tab="security">安全与密码</button>
           <button type="button" data-tab="guest">只读访客</button>
           <button type="button" data-tab="nginx">反向代理</button>
@@ -199,7 +200,20 @@
           </div>
         </div>
 
-        <div class="card settings-panel hidden" data-tab="security">
+        <div class="card settings-panel hidden" data-tab="types">
+        <div class="card-title">Web 文件类型筛选配置</div>
+        <p class="hint">自定义 Web 端「全部类型」下拉框中显示的文件分类与后缀（支持逗号或空格分隔，无需输入点号）。保存后刷新网页即生效。</p>
+        <div class="ft-list" id="fileTypesList"></div>
+        <div class="form-actions" style="margin-top:12px">
+          <div class="panel-actions">
+            <button class="btn" type="button" id="btnAddFileType">+ 添加分类</button>
+            <button class="btn" type="button" id="btnResetFileTypes">恢复默认</button>
+          </div>
+          <button class="btn primary" type="button" id="btnSaveFileTypes">保存类型设置</button>
+        </div>
+      </div>
+
+      <div class="card settings-panel hidden" data-tab="security">
           <div class="card-title">访问安全与风控策略</div>
           <div class="form-grid">
             <label class="field"><span>登录有效期（小时）</span><input type="number" id="setSessionHours" min="1" max="720"></label>
@@ -215,6 +229,19 @@
           </div>
         </div>
       </form>
+
+      <div class="card settings-panel hidden" data-tab="types">
+        <div class="card-title">Web 文件类型筛选配置</div>
+        <p class="hint">自定义 Web 端「全部类型」下拉框中显示的文件分类与后缀（支持逗号或空格分隔，无需输入点号）。保存后刷新网页即生效。</p>
+        <div class="ft-list" id="fileTypesList"></div>
+        <div class="form-actions" style="margin-top:12px">
+          <div class="panel-actions">
+            <button class="btn" type="button" id="btnAddFileType">+ 添加分类</button>
+            <button class="btn" type="button" id="btnResetFileTypes">恢复默认</button>
+          </div>
+          <button class="btn primary" type="button" id="btnSaveFileTypes">保存类型设置</button>
+        </div>
+      </div>
 
       <div class="card settings-panel hidden" data-tab="security">
         <div class="card-title">管理员访问密码</div>

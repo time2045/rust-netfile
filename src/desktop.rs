@@ -431,6 +431,27 @@ pub async fn save_settings(
 }
 
 #[tauri::command]
+pub fn save_file_types(
+    file_types: Vec<crate::config::FileTypeFilter>,
+    state: State<'_, SharedState>,
+) -> Result<Snapshot, String> {
+    let mut cfg = state.cfg();
+    cfg.file_types = crate::config::sanitize_file_types(&file_types);
+    state.save_config(cfg)?;
+    state.log.line("桌面端已更新 Web 文件类型筛选配置");
+    Ok(state.snapshot())
+}
+
+#[tauri::command]
+pub fn reset_file_types(state: State<'_, SharedState>) -> Result<Snapshot, String> {
+    let mut cfg = state.cfg();
+    cfg.file_types = crate::config::default_file_types();
+    state.save_config(cfg)?;
+    state.log.line("桌面端已恢复默认文件类型筛选配置");
+    Ok(state.snapshot())
+}
+
+#[tauri::command]
 pub fn get_logs(
     kind: String,
     page: Option<usize>,
@@ -649,6 +670,8 @@ pub fn run() {
             get_shares,
             delete_share,
             save_settings,
+            save_file_types,
+            reset_file_types,
             get_logs,
             clear_logs,
             get_recycle,

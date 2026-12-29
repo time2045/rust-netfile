@@ -160,7 +160,7 @@ fn collect_dir(root: &Path, base: &Path, base_rel: &str) -> Vec<ListItem> {
     items
 }
 
-fn matches_kind(item: &ListItem, kind: &str) -> bool {
+fn matches_kind(item: &ListItem, kind: &str, file_types: &[crate::config::FileTypeFilter]) -> bool {
     if kind.is_empty() || kind == "all" {
         return true;
     }
@@ -175,36 +175,13 @@ fn matches_kind(item: &ListItem, kind: &str) -> bool {
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
-    match kind {
-        "image" => matches!(
-            ext.as_str(),
-            "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" | "tif" | "tiff" | "avif"
-        ),
-        "video" => matches!(
-            ext.as_str(),
-            "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" | "m4v" | "ogv"
-        ),
-        "audio" => matches!(
-            ext.as_str(),
-            "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "wma"
-        ),
-        "archive" => matches!(
-            ext.as_str(),
-            "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" | "iso"
-        ),
-        "doc" => matches!(
-            ext.as_str(),
-            "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" | "csv" | "rtf"
-        ),
-        "code" => matches!(
-            ext.as_str(),
-            "html" | "htm" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "rs" | "py" | "css"
-                | "scss" | "less" | "json" | "xml" | "yml" | "yaml" | "sh" | "bat" | "cmd" | "ps1"
-                | "c" | "cpp" | "h" | "hpp" | "java" | "kt" | "go" | "sql" | "toml" | "ini"
-                | "conf" | "cfg" | "env" | "log" | "php" | "vue" | "rb" | "lua" | "swift"
-        ),
-        _ => true,
+    if let Some(ft) = file_types
+        .iter()
+        .find(|t| t.key.eq_ignore_ascii_case(kind))
+    {
+        return ft.exts.iter().any(|e| e == &ext);
     }
+    true
 }
 
 pub async fn list(
@@ -249,6 +226,7 @@ pub async fn list(
     let root2 = root.clone();
     let abs2 = abs.clone();
     let state2 = state.clone();
+    let file_types = state.cfg().file_types;
 
     let (mut items, truncated) = tokio::task::spawn_blocking(move || {
         let (mut items, truncated) = if search_key.is_empty() {
@@ -257,7 +235,7 @@ pub async fn list(
             collect_search(&root2, &abs2, &base_rel, &search_key)
         };
         if !kind_key.is_empty() && kind_key != "all" {
-            items.retain(|item| matches_kind(item, &kind_key));
+            items.retain(|item| matches_kind(item, &kind_key, &file_types));
         }
         if sort_key == "size" {
             for item in items.iter_mut().filter(|i| i.is_dir) {

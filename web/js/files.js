@@ -21,6 +21,35 @@ const KIND_LABELS = {
   archive: "压缩包",
 };
 
+function renderKindFilterOptions() {
+  const sel = $("#kindFilter");
+  if (!sel || !Array.isArray(NB.file_types)) return;
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const add = (value, label, title = "") => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    if (title) opt.title = title;
+    sel.appendChild(opt);
+  };
+  add("", "全部类型");
+  add("dir", "文件夹");
+  for (const key of Object.keys(KIND_LABELS)) {
+    if (key !== "dir") delete KIND_LABELS[key];
+  }
+  for (const item of NB.file_types) {
+    if (!item || !item.key || !item.label) continue;
+    KIND_LABELS[item.key] = item.label;
+    const extsText = Array.isArray(item.exts) && item.exts.length
+      ? "后缀：" + item.exts.map((e) => "." + e).join(" ")
+      : "";
+    add(item.key, item.label, extsText);
+  }
+  sel.value = Array.from(sel.options).some((o) => o.value === prev) ? prev : "";
+  syncCustomSelects();
+}
+
 const state = {
   path: "",
   q: "",
@@ -1407,6 +1436,7 @@ function bindToolbar() {
 }
 
 export function initFiles() {
+  renderKindFilterOptions();
   const syncPermissions = () => {
     const ro = !!NB.read_only;
     const isGuest = NB.role === "guest";

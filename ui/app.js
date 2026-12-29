@@ -19,6 +19,7 @@ const PAGE_TITLES = {
 let snapshot = null;
 let currentPage = "overview";
 let settingsDirty = false;
+let fileTypesDirty = false;
 let nginxText = "";
 let confirmResolver = null;
 let lastUrlsKey = null;
@@ -422,6 +423,99 @@ function fillSettings() {
     ? (snap.guest_subpath ? `已启用（限定目录：/${snap.guest_subpath}）` : "已启用（全目录只读）")
     : "未启用";
   if (!$("#ngBackend").value) $("#ngBackend").value = `127.0.0.1:${snap.port}`;
+  if (!fileTypesDirty) renderFileTypesEditor(snap.file_types || []);
+}
+
+function createFileTypeRow(item = { key: "", label: "", exts: [] }) {
+  const row = document.createElement("div");
+  row.className = "ft-row";
+  row.dataset.key = item.key || "";
+  const labelInput = document.createElement("input");
+  labelInput.type = "text";
+  labelInput.className = "ft-label";
+  labelInput.maxLength = 24;
+  labelInput.placeholder = "分类名称，如 图纸";
+  labelInput.value = item.label || "";
+
+  const extsInput = document.createElement("input");
+  extsInput.type = "text";
+  extsInput.className = "ft-exts";
+  extsInput.placeholder = "后缀，如 dwg, dxf, pdf";
+  extsInput.value = Array.isArray(item.exts) ? item.exts.join(", ") : "";
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "btn btn-sm";
+  delBtn.textContent = "删除";
+  delBtn.addEventListener("click", () => {
+    fileTypesDirty = true;
+    row.remove();
+  });
+  labelInput.addEventListener("input", () => { fileTypesDirty = true; });
+  extsInput.addEventListener("input", () => { fileTypesDirty = true; });
+
+  row.append(labelInput, extsInput, delBtn);
+  return row;
+}
+
+function renderFileTypesEditor(items) {
+  const list = $("#fileTypesList");
+  if (!list) return;
+  list.innerHTML = "";
+  for (const item of items) {
+    list.appendChild(createFileTypeRow(item));
+  }
+}
+
+async function saveFileTypes() {
+  const rows = $$("#fileTypesList .ft-row");
+  const list = [];
+  for (const row of rows) {
+    const label = row.querySelector(".ft-label").value.trim();
+    const rawExts = row.querySelector(".ft-exts").value.trim();
+    if (!label && !rawExts) continue;
+    if (!label || !rawExts) {
+      toast("请填写完整的分类名称与后缀列表", "warning");
+      return;
+    }
+    const exts = rawExts.split(/[,，;\s]+/).map((s) => s.replace(/^\.+/, "").trim().toLowerCase()).filter(Boolean);
+    if (!exts.length) {
+      toast(`分类「${label}」至少需要一个有效后缀`, "warning");
+      return;
+    }
+    list.push({ key: row.dataset.key || "", label, exts });
+  }
+  const btn = $("#btnSaveFileTypes");
+  btn.disabled = true;
+  btn.textContent = "保存中…";
+  try {
+    const snap = await invoke("save_file_types", { fileTypes: list });
+    snapshot = snap;
+    fileTypesDirty = false;
+    renderFileTypesEditor(snap.file_types || []);
+    toast("文件类型筛选已保存，刷新 Web 页即生效", "success");
+  } catch (err) {
+    toast(errText(err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "保存类型设置";
+  }
+}
+
+async function resetFileTypes() {
+  const ok = await confirmDialog("恢复系统默认的文件类型与后缀分类？", {
+    title: "恢复默认分类", okText: "恢复默认",
+  });
+  if (!ok) return;
+  try {
+    const snap = await invoke("reset_file_types");
+    snapshot = snap;
+    fileTypesDirty = false;
+    renderFileTypesEditor(snap.file_types || []);
+    toast("已恢复默认文件类型分类", "success");
+  } catch (err) {
+    toast(errText(err));
+  }
 }
 
 function fillAbout() {
@@ -983,7 +1077,10 @@ function initChrome() {
     }
   });
   window.addEventListener("resize", closeCustomSelect);
-  window.addEventListener("scroll", closeCustomSelect, true);
+  window.addEventListener("scroll", (e) => {
+    if (activeSelect && activeSelect.menu.contains(e.target)) return;
+    closeCustomSelect();
+  }, true);
   ["#pathRoot", "#pathData", "#pathLog"].forEach((sel) => {
     const node = $(sel);
     if (!node) return;
@@ -1048,6 +1145,17 @@ function initChrome() {
   $("#settingsForm").addEventListener("change", () => { settingsDirty = true; });
   $("#btnResetPwd").addEventListener("click", () => withBusy($("#btnResetPwd"), resetPassword));
   $("#btnResetGuestPwd")?.addEventListener("click", () => withBusy($("#btnResetGuestPwd"), resetGuestPassword));
+  $("#btnAddFileType")?.addEventListener("click", () => {
+    const list = $("#fileTypesList");
+    if (!list) return;
+    if (list.children.length >= 24) { toast("最多支持 24 个自定义分类", "warning"); return; }
+    fileTypesDirty = true;
+    const row = createFileTypeRow();
+    list.appendChild(row);
+    row.querySelector(".ft-label")?.focus();
+  });
+  $("#btnSaveFileTypes")?.addEventListener("click", saveFileTypes);
+  $("#btnResetFileTypes")?.addEventListener("click", resetFileTypes);
   $("#btnRefreshShares")?.addEventListener("click", loadShares);
   $("#btnGenNginx").addEventListener("click", generateNginx);
   $("#btnCopyNginx").addEventListener("click", async () => {
@@ -1169,7 +1277,15 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.4.1",
+  version: "1.4.2",
+  fileTypes: [
+    { key: "image", label: "图片", exts: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"] },
+    { key: "video", label: "视频", exts: ["mp4", "mkv", "avi", "mov", "webm"] },
+    { key: "audio", label: "音频", exts: ["mp3", "wav", "flac", "aac", "ogg"] },
+    { key: "doc", label: "文档", exts: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md"] },
+    { key: "code", label: "代码与文本", exts: ["js", "ts", "rs", "py", "json", "yml", "yaml", "sh", "log"] },
+    { key: "archive", label: "压缩包", exts: ["zip", "rar", "7z", "tar", "gz"] },
+  ],
   shares: [
     { id: "a1b2c3d4e5f6", name: "产品手册.pdf", rel_path: "资料/产品手册.pdf", is_dir: false, created_time: "2026-12-24 10:00:00", expires_time: "2026-12-25 10:00:00", max_downloads: 5, downloads: 1, has_code: true, expired: false, exhausted: false, note: "客户预览" },
   ],
@@ -1193,6 +1309,7 @@ function demoSnapshot() {
     active_shares: demo.shares.length,
     auto_start: demo.autoStart,
     read_only: demo.readOnly,
+    file_types: demo.fileTypes,
     upload_limit_mb: demo.uploadLimitMb,
     conflict_mode: demo.conflictMode,
     zip_compress: demo.zipCompress,
@@ -1282,6 +1399,8 @@ function demoInvoke(cmd, args = {}) {
   if (cmd === "set_auto_launch") { demo.autoLaunch = !!args.enabled; return Promise.resolve(demo.autoLaunch); }
   if (cmd === "reset_password") { demo.password = !!args.newPassword; return Promise.resolve(demoSnapshot()); }
   if (cmd === "reset_guest_password") { demo.guestPassword = !!args.newPassword; demo.guestSubpath = args.guestSubpath || ""; return Promise.resolve(demoSnapshot()); }
+  if (cmd === "save_file_types") { demo.fileTypes = args.fileTypes || []; return Promise.resolve(demoSnapshot()); }
+  if (cmd === "reset_file_types") { return Promise.resolve(demoSnapshot()); }
   if (cmd === "get_shares") return Promise.resolve({ items: demo.shares });
   if (cmd === "delete_share") { demo.shares = demo.shares.filter((s) => s.id !== args.id); return Promise.resolve(true); }
   if (cmd === "get_logs") return Promise.resolve(demoLogs(args.kind, args.page || 1, args.pageSize || 50, args.query || ""));

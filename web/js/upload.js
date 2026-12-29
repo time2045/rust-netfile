@@ -482,30 +482,44 @@ export async function uploadFiles(fileList, relMap, forcedTargetPath = null) {
 function bindDragAndDrop() {
   const overlay = $("#dropOverlay");
   let depth = 0;
+  let internalDrag = false;
+  window.addEventListener("dragstart", () => { internalDrag = true; });
+  window.addEventListener("dragend", () => {
+    internalDrag = false;
+    depth = 0;
+    overlay.classList.add("hidden");
+  });
+
+  const isExternalFileDrag = (event) => {
+    if (internalDrag || NB.read_only) return false;
+    if (document.querySelector(".modal.open")) return false;
+    const types = event.dataTransfer && event.dataTransfer.types;
+    if (!types) return false;
+    return Array.from(types).includes("Files");
+  };
+
   window.addEventListener("dragenter", (event) => {
-    if (NB.read_only) return;
+    if (!isExternalFileDrag(event)) return;
     event.preventDefault();
     depth++;
     overlay.classList.remove("hidden");
   });
   window.addEventListener("dragover", (event) => {
-    if (NB.read_only) return;
+    if (!isExternalFileDrag(event)) return;
     event.preventDefault();
   });
   window.addEventListener("dragleave", (event) => {
-    if (NB.read_only) return;
+    if (depth === 0) return;
     event.preventDefault();
     depth = Math.max(0, depth - 1);
     if (depth === 0) overlay.classList.add("hidden");
   });
   window.addEventListener("drop", async (event) => {
-    event.preventDefault();
+    const valid = isExternalFileDrag(event);
     depth = 0;
     overlay.classList.add("hidden");
-    if (NB.read_only) {
-      toast("当前为只读模式，无法上传文件", "warning");
-      return;
-    }
+    if (!valid) return;
+    event.preventDefault();
     const items = event.dataTransfer?.items;
     if (!items || !items.length) return;
     const files = [];
@@ -542,6 +556,11 @@ function bindDragAndDrop() {
 
 function bindPaste() {
   document.addEventListener("paste", (event) => {
+    if (document.querySelector(".modal.open")) return;
+    const active = document.activeElement;
+    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)) {
+      return;
+    }
     const data = event.clipboardData;
     if (!data || !data.items) return;
     const files = [];
