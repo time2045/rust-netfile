@@ -56,7 +56,7 @@ jobs:
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item -LiteralPath $exe -Destination dist/netfile.exe
           Copy-Item -LiteralPath $srv -Destination dist/netfile-server-windows-x64.exe
-          Get-Item -LiteralPath dist/* | Select-Object Name, Length
+          Get-ChildItem -LiteralPath dist | Select-Object Name, Length
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
