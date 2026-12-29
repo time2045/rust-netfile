@@ -215,21 +215,22 @@ a { color: var(--primary); }
 
 .settings-tabs { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
 #settingsForm { display: flex; flex-direction: column; gap: 11px; }
-.ft-list { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
+.ft-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .ft-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .ft-row .ft-exts { font-family: Consolas, monospace; font-size: 11.5px; }
-.update-box {
-  margin-top: 14px; padding: 12px 14px;
-  background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
-}
-.update-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ft-actions { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.update-modal-box { width: min(480px, calc(100vw - 32px)); }
+.update-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.update-head h3 { margin: 0; font-size: 15px; }
+.update-meta { margin-top: 6px; }
 .update-notes {
-  margin: 8px 0 0; padding: 8px 10px; max-height: 150px; overflow: auto;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 7px;
-  font-family: inherit; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; color: var(--text-2);
+  margin: 10px 0 0; padding: 9px 11px; max-height: 180px; overflow: auto;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px;
+  font-family: inherit; font-size: 12px; line-height: 1.6; white-space: pre-wrap; color: var(--text-2);
 }
-.update-mirror-row { margin-top: 8px; }
-.update-progress { margin-top: 10px; }
+.update-mirror-row { margin-top: 10px; }
+.update-progress { margin-top: 12px; }
+.update-progress-text { margin-top: 6px; }
 .log-search { width: 190px !important; height: 27px !important; padding: 0 9px !important; font-size: 11.5px !important; }
 input[type="text"], input[type="password"], input[type="number"], input[type="search"], select {
   width: 100%; height: 30px; padding: 0 9px;

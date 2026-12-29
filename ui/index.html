@@ -221,7 +221,7 @@
         <div class="card-title">Web 文件类型筛选配置</div>
         <p class="hint">自定义 Web 端「全部类型」下拉框中显示的文件分类与后缀（支持逗号或空格分隔，无需输入点号）。保存后刷新网页即生效。</p>
         <div class="ft-list" id="fileTypesList"></div>
-        <div class="form-actions" style="margin-top:12px">
+        <div class="form-actions ft-actions">
           <div class="panel-actions">
             <button class="btn" type="button" id="btnAddFileType">+ 添加分类</button>
             <button class="btn" type="button" id="btnResetFileTypes">恢复默认</button>
@@ -363,26 +363,6 @@
           <button class="btn" id="btnAboutData"><span>打开数据目录</span></button>
           <button class="btn" id="btnAboutLogs"><span>打开日志目录</span></button>
         </div>
-        <div class="update-box hidden" id="updateBox">
-          <div class="update-head">
-            <b id="updateTitle">—</b>
-            <span class="badge" id="updateBadge">—</span>
-          </div>
-          <p class="hint" id="updateMeta" style="margin-top:4px"></p>
-          <pre class="update-notes hidden" id="updateNotes"></pre>
-          <div class="update-mirror-row">
-            <input type="text" id="updateMirror" placeholder="自定义加速镜像前缀（留空自动轮询内置多镜像加速）">
-          </div>
-          <div class="update-progress hidden" id="updateProgressWrap">
-            <div class="meter"><span id="updateBar"></span></div>
-            <p class="hint" id="updateProgressText" style="margin-top:6px"></p>
-          </div>
-          <div class="actions">
-            <button class="btn primary hidden" id="btnStartUpdate">一键更新</button>
-            <button class="btn primary hidden" id="btnRestartApp">立即重启生效</button>
-            <button class="btn hidden" id="btnOpenRelease">打开 Release 页</button>
-          </div>
-        </div>
         <p class="hint">关闭窗口后驻留系统托盘；退出请使用托盘菜单中的“退出”。</p>
       </div>
     </section>
@@ -410,6 +390,30 @@
     <div class="modal-actions">
       <button class="btn" id="qrCopy">复制地址</button>
       <button class="btn primary" id="qrClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="updateModal">
+  <div class="modal-box update-modal-box">
+    <div class="update-head">
+      <h3 id="updateTitle">检查更新</h3>
+      <span class="badge" id="updateBadge">—</span>
+    </div>
+    <p class="hint update-meta" id="updateMeta"></p>
+    <pre class="update-notes hidden" id="updateNotes"></pre>
+    <div class="update-mirror-row hidden" id="updateMirrorRow">
+      <input type="text" id="updateMirror" placeholder="自定义加速镜像前缀（留空自动轮询内置多镜像加速）">
+    </div>
+    <div class="update-progress hidden" id="updateProgressWrap">
+      <div class="meter"><span id="updateBar"></span></div>
+      <p class="hint update-progress-text" id="updateProgressText"></p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn hidden" id="btnOpenRelease">打开 Release 页</button>
+      <button class="btn" id="btnCloseUpdate">关闭</button>
+      <button class="btn primary hidden" id="btnStartUpdate">一键更新</button>
+      <button class="btn primary hidden" id="btnRestartApp">立即重启生效</button>
     </div>
   </div>
 </div>

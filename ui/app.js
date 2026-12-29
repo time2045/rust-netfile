@@ -1161,6 +1161,63 @@ function initChrome() {
   $("#btnOpenLogs").addEventListener("click", () => withBusy($("#btnOpenLogs"), () => invoke("open_logs_dir")));
 let updateInfo = null;
 let updatePollTimer = null;
+let updateBusy = false;
+
+function closeUpdateModal() {
+  if (updateBusy) return;
+  $("#updateModal")?.classList.remove("open");
+}
+
+function cleanReleaseNotes(text) {
+  return String(text || "")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .trim();
+}
+
+function renderUpdateInfo(info) {
+  const modal = $("#updateModal");
+  if (!modal || !info) return;
+  const badge = $("#updateBadge");
+  const title = $("#updateTitle");
+  const meta = $("#updateMeta");
+  const notes = $("#updateNotes");
+  const mirrorRow = $("#updateMirrorRow");
+  const progressWrap = $("#updateProgressWrap");
+  const startBtn = $("#btnStartUpdate");
+  const relBtn = $("#btnOpenRelease");
+  const restartBtn = $("#btnRestartApp");
+
+  restartBtn.classList.add("hidden");
+  progressWrap.classList.add("hidden");
+  relBtn.classList.toggle("hidden", !info.release_url);
+  if (info.has_update) {
+    title.textContent = `发现新版本 v${info.latest_version}`;
+    badge.className = "badge ok";
+    badge.textContent = "可更新";
+    meta.textContent = `当前 v${info.current_version} → 最新 v${info.latest_version} · 匹配文件：${info.asset_name}`;
+    mirrorRow.classList.remove("hidden");
+    startBtn.classList.remove("hidden");
+    startBtn.disabled = false;
+    const cleaned = cleanReleaseNotes(info.notes);
+    if (cleaned) {
+      notes.textContent = cleaned;
+      notes.classList.remove("hidden");
+    } else {
+      notes.classList.add("hidden");
+    }
+  } else {
+    title.textContent = `当前已是最新版本`;
+    badge.className = "badge ok";
+    badge.textContent = `v${info.current_version}`;
+    meta.textContent = `当前运行版本 v${info.current_version} 与线上最新版本 v${info.latest_version} 一致，无需更新。`;
+    mirrorRow.classList.add("hidden");
+    notes.classList.add("hidden");
+    startBtn.classList.add("hidden");
+  }
+  modal.classList.add("open");
+}
 
 async function checkUpdate() {
   const btn = $("#btnCheckUpdate");
@@ -1185,47 +1242,14 @@ async function checkUpdate() {
   }
 }
 
-function renderUpdateInfo(info) {
-  const box = $("#updateBox");
-  if (!box || !info) return;
-  box.classList.remove("hidden");
-  const badge = $("#updateBadge");
-  const title = $("#updateTitle");
-  const meta = $("#updateMeta");
-  const notes = $("#updateNotes");
-  const startBtn = $("#btnStartUpdate");
-  const relBtn = $("#btnOpenRelease");
-  const restartBtn = $("#btnRestartApp");
-
-  restartBtn.classList.add("hidden");
-  relBtn.classList.toggle("hidden", !info.release_url);
-  if (info.has_update) {
-    title.textContent = `发现新版本 v${info.latest_version}`;
-    badge.className = "badge ok";
-    badge.textContent = `可更新`;
-    meta.textContent = `当前 v${info.current_version} → 最新 v${info.latest_version} · 目标文件：${info.asset_name}`;
-    startBtn.classList.remove("hidden");
-    startBtn.disabled = false;
-  } else {
-    title.textContent = `当前已是最新版本（v${info.current_version}）`;
-    badge.className = "badge";
-    badge.textContent = "最新";
-    meta.textContent = `最新线上版本：v${info.latest_version}`;
-    startBtn.classList.add("hidden");
-  }
-  if (info.notes) {
-    notes.textContent = info.notes;
-    notes.classList.remove("hidden");
-  } else {
-    notes.classList.add("hidden");
-  }
-}
-
 async function startUpdate() {
   if (!updateInfo || !updateInfo.has_update) return;
   const mirror = ($("#updateMirror")?.value || "").trim();
   const startBtn = $("#btnStartUpdate");
+  const closeBtn = $("#btnCloseUpdate");
+  updateBusy = true;
   startBtn.disabled = true;
+  if (closeBtn) closeBtn.disabled = true;
   $("#updateProgressWrap").classList.remove("hidden");
   $("#updateBar").style.width = "4%";
   $("#updateProgressText").textContent = "正在连接加速节点…";
@@ -1239,7 +1263,9 @@ async function startUpdate() {
     pollUpdateStatus();
   } catch (err) {
     toast(errText(err));
+    updateBusy = false;
     startBtn.disabled = false;
+    if (closeBtn) closeBtn.disabled = false;
   }
 }
 
@@ -1266,6 +1292,9 @@ function pollUpdateStatus() {
       } else if (st.phase === "ready") {
         clearInterval(updatePollTimer);
         updatePollTimer = null;
+        updateBusy = false;
+        const closeBtn = $("#btnCloseUpdate");
+        if (closeBtn) closeBtn.disabled = false;
         bar.style.width = "100%";
         text.textContent = st.message;
         startBtn.classList.add("hidden");
@@ -1274,6 +1303,9 @@ function pollUpdateStatus() {
       } else if (st.phase === "error") {
         clearInterval(updatePollTimer);
         updatePollTimer = null;
+        updateBusy = false;
+        const closeBtn = $("#btnCloseUpdate");
+        if (closeBtn) closeBtn.disabled = false;
         bar.style.width = "0%";
         text.textContent = st.message;
         startBtn.disabled = false;
@@ -1310,6 +1342,10 @@ async function restartAfterUpdate() {
   $("#btnCheckUpdate")?.addEventListener("click", checkUpdate);
   $("#btnStartUpdate")?.addEventListener("click", startUpdate);
   $("#btnRestartApp")?.addEventListener("click", restartAfterUpdate);
+  $("#btnCloseUpdate")?.addEventListener("click", closeUpdateModal);
+  $("#updateModal")?.addEventListener("mousedown", (event) => {
+    if (event.target === $("#updateModal")) closeUpdateModal();
+  });
   $("#btnOpenRelease")?.addEventListener("click", () => {
     if (updateInfo && updateInfo.release_url) {
       invoke("open_url", { url: updateInfo.release_url }).catch((e) => toast(errText(e)));
@@ -1415,6 +1451,7 @@ async function restartAfterUpdate() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       closeCustomSelect();
+      closeUpdateModal();
       finishConfirm(false);
       closeQrModal();
     }
@@ -1461,7 +1498,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.5.0",
+  version: "1.5.1",
   fileTypes: [
     { key: "image", label: "图片", exts: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"] },
     { key: "video", label: "视频", exts: ["mp4", "mkv", "avi", "mov", "webm"] },
