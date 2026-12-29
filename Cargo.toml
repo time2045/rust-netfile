@@ -1,6 +1,6 @@
 [package]
 name = "netfile"
-version = "1.5.1"
+version = "1.5.2"
 edition = "2021"
 rust-version = "1.87"
 description = "NetFile - 轻量局域网文件管理与共享服务器"
@@ -33,6 +33,7 @@ httpdate = "1"
 filetime = "0.2"
 local-ip-address = "0.6"
 fs2 = "0.4"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 tauri = { version = "=2.8.5", features = ["tray-icon", "image-png"], optional = true }
 rfd = { version = "0.15", default-features = false, features = ["gtk3"], optional = true }
 open = { version = "5", optional = true }

@@ -1,9 +1,9 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ const RELEASE_PAGE_BASE: &str = "https://github.com/time2045/rust-netfile/releas
 pub const DEFAULT_MIRRORS: &[&str] = &[
     "https://gh-proxy.com/",
     "https://ghfast.top/",
-    "https://mirror.ghproxy.com/",
+    "https://wget.la/",
     "https://ghproxy.net/",
     "",
 ];
@@ -118,6 +118,14 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
     parse_semver(latest) > parse_semver(current)
 }
 
+fn build_agent(read_timeout_secs: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout_read(Duration::from_secs(read_timeout_secs))
+        .user_agent(&format!("NetFile/{}", crate::config::APP_VERSION))
+        .build()
+}
+
 fn mirror_candidates(custom_mirror: &str) -> Vec<String> {
     let mut out = Vec::new();
     let custom = custom_mirror.trim();
@@ -157,177 +165,16 @@ fn mirror_label(mirror: &str) -> String {
     }
 }
 
-fn make_cmd(program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
-}
-
-fn curl_bin() -> &'static str {
-    if cfg!(windows) {
-        "curl.exe"
-    } else {
-        "curl"
-    }
-}
-
-fn http_get_text(url: &str, timeout_secs: u64) -> Result<String, String> {
-    let ua = format!("NetFile/{}", crate::config::APP_VERSION);
-    let out = make_cmd(curl_bin())
-        .args([
-            "-fsSL",
-            "--connect-timeout",
-            "8",
-            "--max-time",
-            &timeout_secs.to_string(),
-            "-A",
-            &ua,
-            "-H",
-            "Accept: application/vnd.github+json",
-            url,
-        ])
-        .output();
-    if let Ok(output) = out {
-        if output.status.success() {
-            return String::from_utf8(output.stdout)
-                .map_err(|e| format!("响应内容编码错误：{e}"));
-        }
-    }
-    #[cfg(windows)]
-    {
-        let script = format!(
-            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
-             (Invoke-WebRequest -UseBasicParsing -TimeoutSec {timeout_secs} -Uri '{}' -Headers @{{'User-Agent'='{ua}'}}).Content",
-            url.replace('\'', "''")
-        );
-        if let Ok(output) = make_cmd("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()
-        {
-            if output.status.success() {
-                return String::from_utf8(output.stdout)
-                    .map_err(|e| format!("响应内容编码错误：{e}"));
-            }
-        }
-    }
-    Err("网络请求失败".into())
-}
-
-fn http_effective_url(url: &str) -> Option<String> {
-    let ua = format!("NetFile/{}", crate::config::APP_VERSION);
-    let output = make_cmd(curl_bin())
-        .args([
-            "-fsSLI",
-            "--connect-timeout",
-            "8",
-            "--max-time",
-            "12",
-            "-A",
-            &ua,
-            "-o",
-            if cfg!(windows) { "NUL" } else { "/dev/null" },
-            "-w",
-            "%{url_effective}",
-            url,
-        ])
-        .output()
-        .ok()?;
-    if output.status.success() {
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !text.is_empty() {
-            return Some(text);
-        }
-    }
-    None
-}
-
-fn http_content_length(url: &str) -> u64 {
-    let ua = format!("NetFile/{}", crate::config::APP_VERSION);
-    let Ok(output) = make_cmd(curl_bin())
-        .args([
-            "-fsSLI",
-            "--connect-timeout",
-            "6",
-            "--max-time",
-            "10",
-            "-A",
-            &ua,
-            url,
-        ])
-        .output()
-    else {
-        return 0;
-    };
-    if !output.status.success() {
-        return 0;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut size = 0u64;
-    for line in text.lines() {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                if let Ok(n) = v.trim().parse::<u64>() {
-                    size = n;
-                }
-            }
-        }
-    }
-    size
-}
-
-fn http_download_file(url: &str, dest: &Path, updater: &Updater) -> Result<u64, String> {
-    let ua = format!("NetFile/{}", crate::config::APP_VERSION);
-    let expected = http_content_length(url);
-    if expected > 0 {
-        updater.set(|p| p.total = expected);
-    }
-
-    let mut child = make_cmd(curl_bin())
-        .args([
-            "-fsSL",
-            "--connect-timeout",
-            "10",
-            "--max-time",
-            "300",
-            "-A",
-            &ua,
-            "-o",
-        ])
-        .arg(dest)
-        .arg(url)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("无法启动下载器：{e}"))?;
-
-    loop {
-        if let Ok(meta) = fs::metadata(dest) {
-            updater.set(|p| p.downloaded = meta.len());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if status.success() {
-                    let final_size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
-                    updater.set(|p| p.downloaded = final_size);
-                    return Ok(final_size);
-                }
-                return Err(format!("下载器返回异常状态（{status}）"));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
-            Err(e) => return Err(format!("等待下载失败：{e}")),
-        }
-    }
-}
-
 fn check_via_api(is_desktop: bool) -> Result<UpdateInfo, String> {
-    let text = http_get_text(API_LATEST, 10)?;
-    let json: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("解析版本信息失败：{e}"))?;
+    let agent = build_agent(10);
+    let resp = agent
+        .get(API_LATEST)
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("无法访问 GitHub API：{e}"))?;
+    let json: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("解析版本信息失败：{e}"))?;
     let tag = json
         .get("tag_name")
         .and_then(|v| v.as_str())
@@ -381,9 +228,11 @@ fn check_via_api(is_desktop: bool) -> Result<UpdateInfo, String> {
 
 fn check_via_redirect_fallback(is_desktop: bool, custom_mirror: &str) -> Result<UpdateInfo, String> {
     let target = format!("https://github.com/{REPO}/releases/latest");
+    let agent = build_agent(10);
     for mirror in mirror_candidates(custom_mirror) {
         let url = apply_mirror(&mirror, &target);
-        if let Some(final_url) = http_effective_url(&url) {
+        if let Ok(resp) = agent.get(&url).call() {
+            let final_url = resp.get_url().to_string();
             if let Some(pos) = final_url.rfind("/releases/tag/") {
                 let tag = final_url[pos + "/releases/tag/".len()..]
                     .split(['?', '#', '/'])
@@ -422,46 +271,27 @@ pub fn check_update(is_desktop: bool, custom_mirror: &str) -> Result<UpdateInfo,
 
 fn fetch_expected_sha256(tag: &str, asset_name: &str, mirrors: &[String]) -> Option<String> {
     let sums_url = format!("{RELEASE_PAGE_BASE}/download/{tag}/SHA256SUMS.txt");
+    let agent = build_agent(10);
     for mirror in mirrors {
         let url = apply_mirror(mirror, &sums_url);
-        if let Ok(text) = http_get_text(&url, 10) {
-            for line in text.lines() {
-                let mut parts = line.split_whitespace();
-                let Some(hash) = parts.next() else { continue };
-                let Some(name) = parts.next() else { continue };
-                let clean_name = name.trim_start_matches('*');
-                if clean_name == asset_name
-                    && hash.len() == 64
-                    && hash.chars().all(|c| c.is_ascii_hexdigit())
-                {
-                    return Some(hash.to_ascii_lowercase());
+        if let Ok(resp) = agent.get(&url).call() {
+            if let Ok(text) = resp.into_string() {
+                for line in text.lines() {
+                    let mut parts = line.split_whitespace();
+                    let Some(hash) = parts.next() else { continue };
+                    let Some(name) = parts.next() else { continue };
+                    let clean_name = name.trim_start_matches('*');
+                    if clean_name == asset_name
+                        && hash.len() == 64
+                        && hash.chars().all(|c| c.is_ascii_hexdigit())
+                    {
+                        return Some(hash.to_ascii_lowercase());
+                    }
                 }
             }
         }
     }
     None
-}
-
-fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|e| format!("读取下载文件失败：{e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| format!("校验文件失败：{e}"))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(hex, "{b:02x}");
-    }
-    Ok(hex)
 }
 
 fn backup_path_for(exe: &Path) -> PathBuf {
@@ -528,7 +358,8 @@ pub fn run_update_job(
     }
     let _ = fs::remove_file(&tmp_path);
 
-    let mut downloaded = false;
+    let agent = build_agent(30);
+    let mut downloaded_hash: Option<String> = None;
     let mut last_err = String::from("所有加速节点与直连均下载失败");
 
     for mirror in &mirrors {
@@ -543,46 +374,83 @@ pub fn run_update_job(
             p.message = format!("正在通过 {label} 下载 {asset_name}…");
         });
 
-        match http_download_file(&url, &tmp_path, &updater) {
-            Ok(written) if written >= 256 * 1024 => {
-                downloaded = true;
+        let resp = match agent.get(&url).call() {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("{label} 连接失败：{e}");
+                continue;
+            }
+        };
+        let total = resp
+            .header("Content-Length")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        updater.set(|p| p.total = total);
+
+        let mut reader = resp.into_reader();
+        let mut out = match File::create(&tmp_path) {
+            Ok(f) => f,
+            Err(e) => {
+                last_err = format!("创建临时文件失败：{e}");
                 break;
             }
-            Ok(_) => {
-                let _ = fs::remove_file(&tmp_path);
-                last_err = format!("{label} 返回文件异常（体积过小），自动切换下一节点");
+        };
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut written = 0u64;
+        let mut ok = true;
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Err(e) = out.write_all(&buf[..n]) {
+                        last_err = format!("写入临时文件失败：{e}");
+                        ok = false;
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                    written += n as u64;
+                    updater.set(|p| p.downloaded = written);
+                }
+                Err(e) => {
+                    last_err = format!("{label} 下载中断：{e}");
+                    ok = false;
+                    break;
+                }
             }
-            Err(e) => {
-                let _ = fs::remove_file(&tmp_path);
-                last_err = format!("{label} 失败：{e}");
+        }
+        let _ = out.flush();
+        drop(out);
+
+        if ok && written >= 256 * 1024 && (total == 0 || written == total) {
+            let digest = hasher.finalize();
+            let mut hex = String::with_capacity(64);
+            for b in digest {
+                use std::fmt::Write;
+                let _ = write!(hex, "{b:02x}");
             }
+            downloaded_hash = Some(hex);
+            break;
+        }
+        let _ = fs::remove_file(&tmp_path);
+        if ok && written < 256 * 1024 {
+            last_err = format!("{label} 返回文件异常（体积过小），自动切换下一节点");
         }
     }
 
-    if !downloaded {
+    let Some(actual_sha) = downloaded_hash else {
         let _ = fs::remove_file(&tmp_path);
         updater.set(|p| {
             p.phase = "error".into();
             p.message = format!("下载失败：{last_err}");
         });
         return;
-    }
+    };
 
     updater.set(|p| {
         p.phase = "verifying".into();
         p.message = "正在校验 SHA-256 文件完整性…".into();
     });
-    let actual_sha = match sha256_file(&tmp_path) {
-        Ok(h) => h,
-        Err(e) => {
-            let _ = fs::remove_file(&tmp_path);
-            updater.set(|p| {
-                p.phase = "error".into();
-                p.message = e;
-            });
-            return;
-        }
-    };
     if let Some(expected_sha) = fetch_expected_sha256(&tag, &asset_name, &mirrors) {
         if expected_sha != actual_sha {
             let _ = fs::remove_file(&tmp_path);
