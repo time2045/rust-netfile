@@ -1,6 +1,6 @@
 [package]
 name = "netfile"
-version = "1.5.2"
+version = "1.5.3"
 edition = "2021"
 rust-version = "1.87"
 description = "NetFile - 轻量局域网文件管理与共享服务器"

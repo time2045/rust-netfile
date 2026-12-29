@@ -1498,7 +1498,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.5.2",
+  version: "1.5.3",
   fileTypes: [
     { key: "image", label: "图片", exts: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"] },
     { key: "video", label: "视频", exts: ["mp4", "mkv", "avi", "mov", "webm"] },

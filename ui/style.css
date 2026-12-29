@@ -218,7 +218,7 @@ a { color: var(--primary); }
 .ft-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .ft-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .ft-row .ft-exts { font-family: Consolas, monospace; font-size: 11.5px; }
-.ft-actions { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.ft-actions { margin-top: 16px; }
 .update-modal-box { width: min(480px, calc(100vw - 32px)); }
 .update-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .update-head h3 { margin: 0; font-size: 15px; }
@@ -281,7 +281,10 @@ input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--primary)
 .check-field span { font-weight: 500; }
 .input-row { display: flex; gap: 8px; }
 .input-row input { flex: 1; min-width: 0; }
-.form-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.form-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 6px; padding-top: 12px; border-top: 1px dashed var(--border);
+}
 .form-actions .hint { margin: 0; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .panel-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
