@@ -146,6 +146,7 @@ fn main() {
 }
 
 async fn run_server(cli: Cli) {
+    netfile::updater::cleanup_old_binary();
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()));

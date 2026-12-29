@@ -5,6 +5,7 @@ use crate::notes::NoteStore;
 use crate::paths::DirSizeCache;
 use crate::shares::ShareStore;
 use crate::tasks::TaskManager;
+use crate::updater::Updater;
 use crate::uploads::UploadManager;
 use fs2::FileExt;
 use serde::Serialize;
@@ -247,6 +248,7 @@ pub struct AppState {
     pub locked: AtomicBool,
     pub limiter: LoginLimiter,
     pub tasks: TaskManager,
+    pub updater: Arc<Updater>,
     pub uploads: UploadManager,
     pub notes: NoteStore,
     pub shares: ShareStore,
@@ -332,6 +334,7 @@ impl AppState {
             locked: AtomicBool::new(false),
             limiter: LoginLimiter::new(),
             tasks: TaskManager::new(),
+            updater: Arc::new(Updater::new()),
             uploads: UploadManager::new(),
             notes,
             shares,

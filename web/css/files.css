@@ -156,13 +156,14 @@
 
 .search-notice {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 9px 12px;
-  background: var(--warning-soft); color: var(--warning);
-  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
-  border-radius: 9px; font-size: 12.5px;
+  padding: 8px 12px;
+  background: var(--primary-soft); color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
+  border-radius: 8px; font-size: 12.5px;
 }
-.search-notice b { font-weight: 700; }
-.search-notice .btn { margin-left: auto; }
+.search-notice > .icon { color: var(--primary); }
+.search-notice b { font-weight: 700; color: var(--primary); }
+.search-notice .btn { margin-left: auto; color: var(--primary); }
 
 .upload-panel {
   display: flex; flex-direction: column; gap: 10px;

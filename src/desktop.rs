@@ -90,6 +90,51 @@ fn schedule_show_fallback(app: AppHandle) {
 }
 
 #[tauri::command]
+pub async fn check_update(mirror: Option<String>) -> Result<crate::updater::UpdateInfo, String> {
+    let m = mirror.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || crate::updater::check_update(true, &m))
+        .await
+        .map_err(|e| format!("检查更新失败：{e}"))?
+}
+
+#[tauri::command]
+pub fn start_update(
+    tag: String,
+    asset_name: String,
+    download_url: String,
+    mirror: Option<String>,
+    state: State<'_, SharedState>,
+) -> Result<crate::updater::UpdateProgress, String> {
+    if state.updater.is_busy() {
+        return Err("正在下载更新中，请稍候".into());
+    }
+    let updater = state.updater.clone();
+    let m = mirror.unwrap_or_default();
+    state
+        .log
+        .line(&format!("开始在线更新：{tag}（{asset_name}）"));
+    std::thread::spawn(move || {
+        crate::updater::run_update_job(updater, tag, asset_name, download_url, m);
+    });
+    Ok(state.updater.status())
+}
+
+#[tauri::command]
+pub fn get_update_status(state: State<'_, SharedState>) -> crate::updater::UpdateProgress {
+    state.updater.status()
+}
+
+#[tauri::command]
+pub async fn restart_app(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    EXITING.store(true, Ordering::SeqCst);
+    let state = state.inner().clone();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), state.stop_server()).await;
+    crate::updater::spawn_updated_self()?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn show_window(window: tauri::WebviewWindow) {
     HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     WINDOW_READY.store(true, Ordering::SeqCst);
@@ -633,6 +678,7 @@ pub fn set_auto_launch(enabled: bool) -> Result<bool, String> {
 }
 
 pub fn run() {
+    crate::updater::cleanup_old_binary();
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()));
@@ -687,7 +733,11 @@ pub fn run() {
             open_url,
             get_auto_launch,
             set_auto_launch,
-            show_window
+            show_window,
+            check_update,
+            start_update,
+            get_update_status,
+            restart_app
         ])
         .setup(move |app| {
             let state = app.state::<SharedState>().inner().clone();

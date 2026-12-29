@@ -14,6 +14,7 @@ pub mod server;
 pub mod shares;
 pub mod state;
 pub mod tasks;
+pub mod updater;
 pub mod uploads;
 
 pub fn version() -> &'static str {

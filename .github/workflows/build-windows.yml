@@ -203,6 +203,8 @@ jobs:
           mv release/linux-x64/netfile-server-linux-x64 "release/NetFile-Server-${GITHUB_REF_NAME}-linux-x64"
           mv release/linux-arm64/netfile-desktop-linux-arm64 "release/NetFile-Desktop-${GITHUB_REF_NAME}-linux-arm64"
           mv release/linux-arm64/netfile-server-linux-arm64 "release/NetFile-Server-${GITHUB_REF_NAME}-linux-arm64"
+          (cd release && sha256sum NetFile-* > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
           ls -lh release
 
       - name: Create GitHub Release
@@ -214,6 +216,7 @@ jobs:
           files: |
             release/NetFile-Desktop-*
             release/NetFile-Server-*
+            release/SHA256SUMS.txt
           fail_on_unmatched_files: true
           body: |
             NetFile ${{ github.ref_name }}

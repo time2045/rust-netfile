@@ -1159,7 +1159,162 @@ function initChrome() {
   $("#btnOpenDir").addEventListener("click", () => withBusy($("#btnOpenDir"), () => invoke("open_shared_dir")));
   $("#btnOpenData").addEventListener("click", () => withBusy($("#btnOpenData"), () => invoke("open_data_dir")));
   $("#btnOpenLogs").addEventListener("click", () => withBusy($("#btnOpenLogs"), () => invoke("open_logs_dir")));
+let updateInfo = null;
+let updatePollTimer = null;
+
+async function checkUpdate() {
+  const btn = $("#btnCheckUpdate");
+  const mirror = ($("#updateMirror")?.value || "").trim();
+  if (btn) {
+    btn.disabled = true;
+    const sp = btn.querySelector("span");
+    if (sp) sp.textContent = "检查中…";
+  }
+  try {
+    const info = await invoke("check_update", { mirror });
+    updateInfo = info;
+    renderUpdateInfo(info);
+  } catch (err) {
+    toast(errText(err));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      const sp = btn.querySelector("span");
+      if (sp) sp.textContent = "检查更新";
+    }
+  }
+}
+
+function renderUpdateInfo(info) {
+  const box = $("#updateBox");
+  if (!box || !info) return;
+  box.classList.remove("hidden");
+  const badge = $("#updateBadge");
+  const title = $("#updateTitle");
+  const meta = $("#updateMeta");
+  const notes = $("#updateNotes");
+  const startBtn = $("#btnStartUpdate");
+  const relBtn = $("#btnOpenRelease");
+  const restartBtn = $("#btnRestartApp");
+
+  restartBtn.classList.add("hidden");
+  relBtn.classList.toggle("hidden", !info.release_url);
+  if (info.has_update) {
+    title.textContent = `发现新版本 v${info.latest_version}`;
+    badge.className = "badge ok";
+    badge.textContent = `可更新`;
+    meta.textContent = `当前 v${info.current_version} → 最新 v${info.latest_version} · 目标文件：${info.asset_name}`;
+    startBtn.classList.remove("hidden");
+    startBtn.disabled = false;
+  } else {
+    title.textContent = `当前已是最新版本（v${info.current_version}）`;
+    badge.className = "badge";
+    badge.textContent = "最新";
+    meta.textContent = `最新线上版本：v${info.latest_version}`;
+    startBtn.classList.add("hidden");
+  }
+  if (info.notes) {
+    notes.textContent = info.notes;
+    notes.classList.remove("hidden");
+  } else {
+    notes.classList.add("hidden");
+  }
+}
+
+async function startUpdate() {
+  if (!updateInfo || !updateInfo.has_update) return;
+  const mirror = ($("#updateMirror")?.value || "").trim();
+  const startBtn = $("#btnStartUpdate");
+  startBtn.disabled = true;
+  $("#updateProgressWrap").classList.remove("hidden");
+  $("#updateBar").style.width = "4%";
+  $("#updateProgressText").textContent = "正在连接加速节点…";
+  try {
+    await invoke("start_update", {
+      tag: updateInfo.tag,
+      assetName: updateInfo.asset_name,
+      downloadUrl: updateInfo.download_url,
+      mirror,
+    });
+    pollUpdateStatus();
+  } catch (err) {
+    toast(errText(err));
+    startBtn.disabled = false;
+  }
+}
+
+function pollUpdateStatus() {
+  if (updatePollTimer) clearInterval(updatePollTimer);
+  const tick = async () => {
+    try {
+      const st = await invoke("get_update_status");
+      if (!st) return;
+      const bar = $("#updateBar");
+      const text = $("#updateProgressText");
+      const startBtn = $("#btnStartUpdate");
+      const restartBtn = $("#btnRestartApp");
+      if (st.phase === "downloading") {
+        const pct = st.total > 0 ? Math.min(95, (st.downloaded / st.total) * 95) : 35;
+        bar.style.width = pct.toFixed(1) + "%";
+        const sizeInfo = st.total > 0
+          ? `${formatSize(st.downloaded)} / ${formatSize(st.total)}`
+          : formatSize(st.downloaded);
+        text.textContent = `${st.message}（${sizeInfo}）`;
+      } else if (st.phase === "verifying" || st.phase === "applying") {
+        bar.style.width = "98%";
+        text.textContent = st.message;
+      } else if (st.phase === "ready") {
+        clearInterval(updatePollTimer);
+        updatePollTimer = null;
+        bar.style.width = "100%";
+        text.textContent = st.message;
+        startBtn.classList.add("hidden");
+        restartBtn.classList.remove("hidden");
+        toast("新版本已下载并校验完成，点击「立即重启生效」即可升级", "success");
+      } else if (st.phase === "error") {
+        clearInterval(updatePollTimer);
+        updatePollTimer = null;
+        bar.style.width = "0%";
+        text.textContent = st.message;
+        startBtn.disabled = false;
+        toast(st.message);
+      }
+    } catch (e) {}
+  };
+  tick();
+  updatePollTimer = setInterval(tick, 400);
+}
+
+async function restartAfterUpdate() {
+  const btn = $("#btnRestartApp");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "正在重启…";
+  }
+  try {
+    await invoke("restart_app");
+    if (hasAdminHttp) {
+      toast("新版本正在重启，请 2 秒后刷新页面", "info");
+      setTimeout(() => location.reload(), 2200);
+    }
+  } catch (err) {
+    toast(errText(err));
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "立即重启生效";
+    }
+  }
+}
+
   $("#btnAboutData").addEventListener("click", () => withBusy($("#btnAboutData"), () => invoke("open_data_dir")));
+  $("#btnCheckUpdate")?.addEventListener("click", checkUpdate);
+  $("#btnStartUpdate")?.addEventListener("click", startUpdate);
+  $("#btnRestartApp")?.addEventListener("click", restartAfterUpdate);
+  $("#btnOpenRelease")?.addEventListener("click", () => {
+    if (updateInfo && updateInfo.release_url) {
+      invoke("open_url", { url: updateInfo.release_url }).catch((e) => toast(errText(e)));
+    }
+  });
   $("#btnAboutLogs").addEventListener("click", () => withBusy($("#btnAboutLogs"), () => invoke("open_logs_dir")));
   $("#btnOpenRepo").addEventListener("click", () => withBusy($("#btnOpenRepo"), () => invoke("open_url", {
     url: "https://github.com/time2045/rust-netfile",
@@ -1306,7 +1461,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.4.3",
+  version: "1.5.0",
   fileTypes: [
     { key: "image", label: "图片", exts: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"] },
     { key: "video", label: "视频", exts: ["mp4", "mkv", "avi", "mov", "webm"] },
@@ -1441,6 +1596,13 @@ function demoInvoke(cmd, args = {}) {
   if (cmd === "generate_nginx") return Promise.resolve(demoNginx(args.backend || "", args.prefix || "", args.listen || "9000"));
   if (cmd === "pick_directory") return Promise.resolve("D:\\共享文件");
   if (cmd === "open_web") { demo.running = true; return Promise.resolve("http://127.0.0.1:" + demo.port + "/"); }
+  if (cmd === "check_update") {
+    return Promise.resolve({
+      current_version: demo.version, latest_version: demo.version, tag: "v" + demo.version,
+      has_update: false, notes: "演示模式：当前已是最新版本。", asset_name: "NetFile-Desktop-v" + demo.version + "-windows-x64.exe",
+      download_url: "", release_url: "https://github.com/time2045/rust-netfile/releases", published_at: "",
+    });
+  }
   return Promise.resolve(null);
 }
 

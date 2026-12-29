@@ -465,6 +465,72 @@ async fn dispatch_cmd(state: SharedState, cmd: &str, args: Value) -> Result<Valu
                 .ok_or_else(|| "服务尚未启动，请先启动服务".to_string())?;
             Ok(json!(url))
         }
+        "check_update" => {
+            let mirror = args
+                .get("mirror")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let info = tokio::task::spawn_blocking(move || {
+                crate::updater::check_update(false, &mirror)
+            })
+            .await
+            .map_err(|e| format!("检查更新失败：{e}"))??;
+            serde_json::to_value(info).map_err(|e| e.to_string())
+        }
+        "start_update" => {
+            if state.updater.is_busy() {
+                return Err("正在下载更新中，请稍候".into());
+            }
+            let tag = args
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let asset_name = args
+                .get("assetName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let download_url = args
+                .get("downloadUrl")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mirror = args
+                .get("mirror")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if tag.is_empty() || asset_name.is_empty() || download_url.is_empty() {
+                return Err("更新参数不完整".into());
+            }
+            let updater = state.updater.clone();
+            state
+                .log
+                .line(&format!("本机管理台开始在线更新：{tag}（{asset_name}）"));
+            std::thread::spawn(move || {
+                crate::updater::run_update_job(updater, tag, asset_name, download_url, mirror);
+            });
+            serde_json::to_value(state.updater.status()).map_err(|e| e.to_string())
+        }
+        "get_update_status" => {
+            serde_json::to_value(state.updater.status()).map_err(|e| e.to_string())
+        }
+        "restart_app" => {
+            let state_bg = state.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    state_bg.stop_server(),
+                )
+                .await;
+                let _ = crate::updater::spawn_updated_self();
+                std::process::exit(0);
+            });
+            Ok(json!(true))
+        }
         "get_auto_launch" => Ok(json!(false)),
         "set_auto_launch" => Err("服务器模式请使用系统任务计划或 systemd 配置开机自启".into()),
         "pick_directory" => Err("浏览器管理模式请直接在输入框填写完整目录路径".into()),
