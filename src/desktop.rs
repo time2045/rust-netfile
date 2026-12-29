@@ -129,6 +129,7 @@ pub async fn restart_app(app: AppHandle, state: State<'_, SharedState>) -> Resul
     EXITING.store(true, Ordering::SeqCst);
     let state = state.inner().clone();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), state.stop_server()).await;
+    state.release_instance_lock();
     crate::updater::spawn_updated_self()?;
     app.exit(0);
     Ok(())

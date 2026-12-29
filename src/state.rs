@@ -308,9 +308,15 @@ pub fn acquire_instance(data_dir: &Path) -> Result<std::fs::File, String> {
         .write(true)
         .open(&path)
         .map_err(|e| format!("无法创建实例锁：{e}"))?;
-    file.try_lock_exclusive()
-        .map_err(|_| "程序已在运行中，请勿重复启动。".to_string())?;
-    Ok(file)
+    for attempt in 0..8 {
+        if file.try_lock_exclusive().is_ok() {
+            return Ok(file);
+        }
+        if attempt < 7 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+    Err("程序已在运行中，请勿重复启动。".to_string())
 }
 
 impl AppState {
@@ -354,6 +360,12 @@ impl AppState {
             maintenance_started: AtomicBool::new(false),
             _instance_lock: Mutex::new(instance_lock),
         })
+    }
+
+    pub fn release_instance_lock(&self) {
+        if let Ok(mut guard) = self._instance_lock.lock() {
+            *guard = None;
+        }
     }
 
     pub fn cfg(&self) -> AppConfig {

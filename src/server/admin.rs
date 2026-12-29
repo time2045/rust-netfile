@@ -526,6 +526,7 @@ async fn dispatch_cmd(state: SharedState, cmd: &str, args: Value) -> Result<Valu
                     state_bg.stop_server(),
                 )
                 .await;
+                state_bg.release_instance_lock();
                 let _ = crate::updater::spawn_updated_self();
                 std::process::exit(0);
             });

@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "netfile"
-version = "1.5.3"
+version = "1.5.4"
 dependencies = [
  "argon2",
  "axum",
