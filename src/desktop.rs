@@ -722,7 +722,12 @@ pub fn run() {
     let app = match builder.build(tauri::generate_context!()) {
         Ok(app) => app,
         Err(err) => {
-            show_error(&format!("启动界面初始化失败：{err}"));
+            show_error(&format!(
+                "桌面界面初始化失败：{err}\n\n\
+如果当前系统（如 Windows Server）未安装 Microsoft Edge WebView2 Runtime：\n\
+1. 推荐直接运行免 WebView2 的 NetFile-Server-windows-x64.exe（自带本机浏览器管理台）；\n\
+2. 或安装微软官方 WebView2 离线运行时后重试。"
+            ));
             return;
         }
     };

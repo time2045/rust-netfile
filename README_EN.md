@@ -67,22 +67,21 @@ By design, **administration and file access are strictly separated**: server con
 
 ## 📦 Quick Start
 
-### Windows Desktop (Single EXE)
+### Windows Desktop & Windows Server
 
-1. Download `NetFile-v1.4.2.exe` from [Releases](https://github.com/time2045/rust-netfile/releases/latest).
-2. Double-click to run — no installation needed. The web service starts automatically and minimizes to the system tray when closed.
-3. Copy the recommended LAN URL or scan the QR code from the Overview tab to open the Web UI on any device.
+- **Windows 10/11 Desktop (Single EXE)**: Download `NetFile-v1.4.3.exe` from [Releases](https://github.com/time2045/rust-netfile/releases/latest) and double-click to run with native desktop console & system tray (requires WebView2 Runtime).
+- **Windows Server Edition (No WebView2)**: Download `NetFile-Server-v1.4.3-windows-x64.exe` — **zero WebView2 dependency**. Automatically launches a loopback-only (`http://127.0.0.1:8889`) web management console matching the full desktop UI.
 
-> **Requirements**: Windows 10/11 x64 with WebView2 Runtime (pre-installed with Microsoft Edge on most systems).
+### Linux Server (x64 / ARM64)
 
-### Linux Headless Server
-
-Download `NetFile-Server-v1.4.2-linux-x64` from [Releases](https://github.com/time2045/rust-netfile/releases/latest):
+Download `NetFile-Server-v1.4.3-linux-x64` or `NetFile-Server-v1.4.3-linux-arm64` from [Releases](https://github.com/time2045/rust-netfile/releases/latest):
 
 ```bash
-chmod +x NetFile-Server-v1.4.2-linux-x64
-./NetFile-Server-v1.4.2-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
+chmod +x NetFile-Server-v1.4.3-linux-x64
+./NetFile-Server-v1.4.3-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
 ```
+
+> The server edition also starts a local-only management console at `127.0.0.1:8889` (use `ssh -L 8889:127.0.0.1:8889` on Linux for secure remote administration, or pass `--no-admin` to disable).
 
 <details>
 <summary><b>Example systemd unit file</b></summary>
@@ -93,7 +92,7 @@ Description=NetFile Server
 After=network.target
 
 [Service]
-ExecStart=/opt/netfile/NetFile-Server-v1.4.2-linux-x64 --port 8888 --dir /srv/share
+ExecStart=/opt/netfile/NetFile-Server-v1.4.3-linux-x64 --port 8888 --dir /srv/share
 Restart=on-failure
 WorkingDirectory=/opt/netfile
 
@@ -107,7 +106,9 @@ WantedBy=multi-user.target
 
 | Option | Description |
 | --- | --- |
-| `--port <port>` | Listening port (defaults to saved config, `8888` on first run) |
+| `--port <port>` | File server listening port (defaults to saved config, `8888` on first run) |
+| `--admin-port <port>` | Local-only admin console port on `127.0.0.1` (default `8889`, `0` disables) |
+| `--no-admin` | Disable the local-only admin console |
 | `--dir <path>` | Shared root directory (defaults to `<data_dir>/files`) |
 | `--data-dir <path>` | Directory for config, logs, and temp files (also supports `NETFILE_DATA_DIR`) |
 | `--password <pwd>` | Set web access password |

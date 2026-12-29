@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows desktop (single EXE)
+    name: Windows x64 (Desktop + Server)
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -32,37 +32,43 @@ jobs:
       - name: Test
         run: cargo test --locked
 
-      - name: Build release
+      - name: Build desktop release
         run: cargo build --release --locked
 
-      - name: Verify single-file executable and stage
+      - name: Build Windows server release (no WebView2)
+        run: cargo build --release --locked --no-default-features --bin netfile-server
+
+      - name: Verify single-file executables and stage
         shell: pwsh
         run: |
           $exe = "target/release/netfile.exe"
-          if (-not (Test-Path -LiteralPath $exe)) {
-            throw "Release executable was not produced."
-          }
+          $srv = "target/release/netfile-server.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Desktop executable was not produced." }
+          if (-not (Test-Path -LiteralPath $srv)) { throw "Server executable was not produced." }
           $dependencies = (& dumpbin /dependents $exe | Out-String)
           Write-Host $dependencies
           if ($dependencies -match 'WebView2Loader\.dll') {
-            throw "The executable still imports WebView2Loader.dll and is not single-file."
+            throw "The desktop executable still imports WebView2Loader.dll and is not single-file."
           }
           if (Test-Path -LiteralPath "target/release/WebView2Loader.dll") {
             throw "An unexpected WebView2Loader.dll was produced in the release directory."
           }
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item -LiteralPath $exe -Destination dist/netfile.exe
-          Get-Item -LiteralPath dist/netfile.exe | Select-Object Name, Length
+          Copy-Item -LiteralPath $srv -Destination dist/netfile-server-windows-x64.exe
+          Get-Item -LiteralPath dist/* | Select-Object Name, Length
 
-      - name: Upload Windows EXE
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: netfile-windows-x64
-          path: dist/netfile.exe
+          path: |
+            dist/netfile.exe
+            dist/netfile-server-windows-x64.exe
           if-no-files-found: error
 
-  linux:
-    name: Linux headless server
+  linux-x64:
+    name: Linux x64 Server
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -77,49 +83,90 @@ jobs:
       - name: Test headless build
         run: cargo test --locked --no-default-features
 
-      - name: Build headless server
+      - name: Build headless server (x64)
         run: cargo build --release --locked --no-default-features --bin netfile-server
 
-      - name: Stage server binary
+      - name: Stage binary
         run: |
           set -e
           mkdir -p dist
-          cp target/release/netfile-server dist/netfile-server
-          ls -lh dist/netfile-server
+          cp target/release/netfile-server dist/netfile-server-linux-x64
+          ls -lh dist/netfile-server-linux-x64
 
-      - name: Upload Linux server
+      - name: Upload Linux x64 server
         uses: actions/upload-artifact@v4
         with:
           name: netfile-server-linux-x64
-          path: dist/netfile-server
+          path: dist/netfile-server-linux-x64
+          if-no-files-found: error
+
+  linux-arm64:
+    name: Linux ARM64 Server
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test headless build (ARM64)
+        run: cargo test --locked --no-default-features
+
+      - name: Build headless server (ARM64)
+        run: cargo build --release --locked --no-default-features --bin netfile-server
+
+      - name: Stage binary
+        run: |
+          set -e
+          mkdir -p dist
+          cp target/release/netfile-server dist/netfile-server-linux-arm64
+          ls -lh dist/netfile-server-linux-arm64
+
+      - name: Upload Linux ARM64 server
+        uses: actions/upload-artifact@v4
+        with:
+          name: netfile-server-linux-arm64
+          path: dist/netfile-server-linux-arm64
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux]
+    needs: [windows, linux-x64, linux-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download Windows EXE
+      - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
           name: netfile-windows-x64
           path: release/windows
 
-      - name: Download Linux server
+      - name: Download Linux x64 server
         uses: actions/download-artifact@v4
         with:
           name: netfile-server-linux-x64
-          path: release/linux
+          path: release/linux-x64
+
+      - name: Download Linux ARM64 server
+        uses: actions/download-artifact@v4
+        with:
+          name: netfile-server-linux-arm64
+          path: release/linux-arm64
 
       - name: Prepare release files
         shell: bash
         run: |
           set -e
           mv release/windows/netfile.exe "release/NetFile-${GITHUB_REF_NAME}.exe"
-          mv release/linux/netfile-server "release/NetFile-Server-${GITHUB_REF_NAME}-linux-x64"
+          mv release/windows/netfile-server-windows-x64.exe "release/NetFile-Server-${GITHUB_REF_NAME}-windows-x64.exe"
+          mv release/linux-x64/netfile-server-linux-x64 "release/NetFile-Server-${GITHUB_REF_NAME}-linux-x64"
+          mv release/linux-arm64/netfile-server-linux-arm64 "release/NetFile-Server-${GITHUB_REF_NAME}-linux-arm64"
           ls -lh release
 
       - name: Create GitHub Release
@@ -130,12 +177,15 @@ jobs:
           name: NetFile ${{ github.ref_name }}
           files: |
             release/NetFile-*.exe
-            release/NetFile-Server-*-linux-x64
+            release/NetFile-Server-*.exe
+            release/NetFile-Server-*-linux-*
           fail_on_unmatched_files: true
           body: |
             NetFile ${{ github.ref_name }}
 
-            - **Windows 10/11 x64 桌面单文件版** (`NetFile-${{ github.ref_name }}.exe`)：双击运行，桌面端管理服务器，局域网浏览器使用 Web 文件页。
-            - **Linux 无界面服务** (`NetFile-Server-${{ github.ref_name }}-linux-x64`)：命令行启动，提供 Web 文件页，适合 NAS / 企业内网服务器部署。
+            ### 下载说明
 
-            Windows 需要 WebView2 Runtime（Windows 10/11 通常已随 Edge 安装）。
+            - **Windows 10/11 桌面单文件版** (`NetFile-${{ github.ref_name }}.exe`)：带桌面管理窗口与系统托盘（需系统内置 WebView2 Runtime）。
+            - **Windows Server 服务器版** (`NetFile-Server-${{ github.ref_name }}-windows-x64.exe`)：**零 WebView2 依赖**，自带仅限本机 `127.0.0.1:8889` 访问的浏览器图形管理台，Windows Server 2016/2019/2022 开箱即用。
+            - **Linux x64 服务器版** (`NetFile-Server-${{ github.ref_name }}-linux-x64`)：x86_64 服务器 / NAS 适用，自带本机 `127.0.0.1:8889` 图形管理台。
+            - **Linux ARM64 服务器版** (`NetFile-Server-${{ github.ref_name }}-linux-arm64`)：ARM64 服务器 / 树莓派 / 国产 ARM 设备适用。

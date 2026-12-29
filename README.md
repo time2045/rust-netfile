@@ -67,22 +67,21 @@
 
 ## 📦 快速开始
 
-### Windows 桌面单文件版
+### Windows 桌面版 & Windows Server 版
 
-1. 前往 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-v1.4.2.exe`。
-2. 双击直接运行，无需安装，首次启动自动拉起 Web 服务并常驻系统托盘。
-3. 在桌面端「概览」复制局域网推荐地址或扫码，手机/同事浏览器打开即可互传文件。
+- **Windows 10/11 桌面单文件版**：前往 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-v1.4.3.exe`，双击直接运行，带图形管理窗口与系统托盘（需系统内置 WebView2 Runtime）。
+- **Windows Server 专用版（免 WebView2）**：下载 `NetFile-Server-v1.4.3-windows-x64.exe`，**零 WebView2 依赖**，启动后自动开启仅限本机访问的图形管理台（默认 `http://127.0.0.1:8889`），在服务器远程桌面用浏览器即可获得与桌面端完全一致的管理界面。
 
-> **运行环境**：Windows 10/11 x64（依赖系统内置 WebView2 Runtime，通常已随 Edge 安装）。
+### Linux 服务器版（x64 / ARM64）
 
-### Linux 无界面服务版
-
-从 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载 `NetFile-Server-v1.4.2-linux-x64`：
+从 [Releases](https://github.com/time2045/rust-netfile/releases/latest) 下载对应架构的 `NetFile-Server-v1.4.3-linux-x64` 或 `NetFile-Server-v1.4.3-linux-arm64`：
 
 ```bash
-chmod +x NetFile-Server-v1.4.2-linux-x64
-./NetFile-Server-v1.4.2-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
+chmod +x NetFile-Server-v1.4.3-linux-x64
+./NetFile-Server-v1.4.3-linux-x64 --port 8888 --dir /srv/share --password 'your-password'
 ```
+
+> 服务器版默认同步在 `127.0.0.1:8889` 启动本机图形管理台（严格仅限本机访问，Linux 可通过 `ssh -L 8889:127.0.0.1:8889` 远程安全管理；传 `--no-admin` 可关闭）。
 
 <details>
 <summary><b>展开查看 systemd 后台服务配置示例</b></summary>
@@ -93,7 +92,7 @@ Description=NetFile Server
 After=network.target
 
 [Service]
-ExecStart=/opt/netfile/NetFile-Server-v1.4.2-linux-x64 --port 8888 --dir /srv/share
+ExecStart=/opt/netfile/NetFile-Server-v1.4.3-linux-x64 --port 8888 --dir /srv/share
 Restart=on-failure
 WorkingDirectory=/opt/netfile
 
@@ -107,7 +106,9 @@ WantedBy=multi-user.target
 
 | 参数 | 说明 |
 | --- | --- |
-| `--port <端口>` | 监听端口（默认读取已保存配置，首次为 `8888`） |
+| `--port <端口>` | 文件服务监听端口（默认读取已保存配置，首次为 `8888`） |
+| `--admin-port <端口>` | 本机图形管理台端口，仅监听 `127.0.0.1`（默认 `8889`，`0` 为关闭） |
+| `--no-admin` | 关闭本机图形管理台 |
 | `--dir <目录>` | 共享根目录（默认 `数据目录/files`） |
 | `--data-dir <目录>` | 配置、日志与临时文件目录（亦支持环境变量 `NETFILE_DATA_DIR`） |
 | `--password <密码>` | 设置网页访问密码 |

@@ -7,6 +7,8 @@ use std::path::PathBuf;
 #[derive(Default)]
 struct Cli {
     port: Option<u16>,
+    admin_port: Option<u16>,
+    no_admin: bool,
     dir: Option<String>,
     data_dir: Option<PathBuf>,
     password: Option<Option<String>>,
@@ -40,6 +42,7 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
             "-h" | "--help" => cli.help = true,
             "--version" => cli.version = true,
             "--no-banner" => cli.no_banner = true,
+            "--no-admin" => cli.no_admin = true,
             "--no-password" => cli.password = Some(None),
             "--read-only" => cli.read_only = Some(true),
             "--read-write" => cli.read_only = Some(false),
@@ -49,6 +52,14 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
                     value
                         .parse()
                         .map_err(|_| format!("端口格式不正确：{value}"))?,
+                );
+            }
+            "--admin-port" => {
+                let value = take_value("--admin-port")?;
+                cli.admin_port = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("管理台端口格式不正确：{value}"))?,
                 );
             }
             "--dir" => cli.dir = Some(take_value("--dir")?),
@@ -82,7 +93,9 @@ fn help_text() -> String {
         "{APP_NAME} 命令行服务\n\n\
 用法：netfile-server [选项]\n\n\
 选项：\n\
-  --port <端口>          监听端口（默认读取保存的配置，首次为 8888）\n\
+  --port <端口>          文件服务监听端口（默认读取保存的配置，首次为 8888）\n\
+  --admin-port <端口>    本机图形管理台端口，仅监听 127.0.0.1（默认 8889，0 为关闭）\n\
+  --no-admin             关闭本机图形管理台\n\
   --dir <目录>           共享目录（默认 数据目录/files）\n\
   --data-dir <目录>      配置、日志与临时数据目录\n\
   --password <密码>      设置网页访问密码\n\
@@ -213,50 +226,124 @@ async fn run_server(cli: Cli) {
             std::process::exit(1);
         }
     };
-    if !cli.no_banner {
-        let line = "=".repeat(64);
-        println!("\n{line}");
-        println!(" {APP_NAME} v{} · 命令行模式", config::APP_VERSION);
-        println!("{}", "-".repeat(64));
-        match &printed_password {
-            Some(pw) => println!(" 访问密码：{pw}"),
-            None if cfg.has_password() => println!(" 访问密码：已设置"),
-            None => println!(" 访问密码：未设置（局域网内任何人可访问，建议设置）"),
-        }
-        println!(
-            " 监听地址：{}（{}）",
-            if cfg.bind_lan { "0.0.0.0" } else { "127.0.0.1" },
-            if cfg.bind_lan {
-                "允许局域网"
-            } else {
-                "仅本机"
+    let admin_handle = if !cli.no_admin && cli.admin_port != Some(0) {
+        let preferred = cli.admin_port.unwrap_or(8889);
+        match netfile::server::admin::start_admin_server(state.clone(), preferred).await {
+            Ok(h) => Some(h),
+            Err(err) => {
+                eprintln!("警告：本机管理台启动失败：{err}");
+                None
             }
-        );
-        println!(" 监听端口：{port}");
-        println!(" 共享目录：{}", cfg.root_dir);
-        println!(" 数据目录：{}", data_dir.display());
-        println!(" 配置文件：{}", config::config_path(&data_dir).display());
-        println!(" 日志文件：{}", state.log.file_path().display());
-        println!(" 访问地址：");
-        for item in state.local_url_entries() {
-            let tag = if item.is_primary {
-                " [推荐]"
-            } else if item.is_loopback {
-                " [本机]"
-            } else if item.is_virtual {
-                " [虚拟]"
-            } else {
-                ""
-            };
-            println!("   {}  ({}){}", item.url, item.name, tag);
         }
-        println!("{}", "-".repeat(64));
-        println!(" 按 Ctrl+C 停止服务");
-        println!("{line}\n");
+    } else {
+        None
+    };
+    if !cli.no_banner {
+        print_banner(
+            &state,
+            &cfg,
+            &data_dir,
+            port,
+            admin_handle.as_ref().map(|h| h.port),
+            printed_password.as_deref(),
+        );
     }
     shutdown_signal().await;
+    println!("\n正在停止服务...");
+    if let Some(admin) = admin_handle {
+        admin.stop().await;
+    }
     state.stop_server().await;
-    println!("服务已停止。");
+    println!("NetFile 服务已安全停止。");
+}
+
+fn print_banner(
+    state: &std::sync::Arc<AppState>,
+    cfg: &config::AppConfig,
+    data_dir: &std::path::Path,
+    port: u16,
+    admin_port: Option<u16>,
+    printed_password: Option<&str>,
+) {
+    let color = std::env::var_os("NO_COLOR").is_none()
+        && (!cfg!(windows)
+            || std::env::var_os("WT_SESSION").is_some()
+            || std::env::var_os("TERM").is_some()
+            || std::env::var_os("ANSICON").is_some());
+    let (c_brand, c_ok, c_cyan, c_warn, c_dim, c_bold, c_reset) = if color {
+        (
+            "\x1b[1;34m",
+            "\x1b[1;32m",
+            "\x1b[36m",
+            "\x1b[33m",
+            "\x1b[90m",
+            "\x1b[1m",
+            "\x1b[0m",
+        )
+    } else {
+        ("", "", "", "", "", "", "")
+    };
+
+    let sep = format!("{c_dim}  ────────────────────────────────────────────────────────────{c_reset}");
+    println!();
+    println!("  {c_brand}NetFile{c_reset} {c_bold}v{}{c_reset}  {c_ok}● 运行中{c_reset}  {c_dim}(服务器模式 · {}/{}){c_reset}", config::APP_VERSION, std::env::consts::OS, std::env::consts::ARCH);
+    println!("{sep}");
+
+    if let Some(ap) = admin_port {
+        println!(
+            "  {c_bold}本机管理台{c_reset}  {c_cyan}http://127.0.0.1:{ap}{c_reset}  {c_dim}[仅限本机浏览器访问]{c_reset}"
+        );
+    } else {
+        println!("  {c_bold}本机管理台{c_reset}  {c_dim}已关闭（可通过 --admin-port 8889 启用）{c_reset}");
+    }
+
+    println!("  {c_bold}Web 文件页{c_reset}");
+    let mut virtual_count = 0usize;
+    for item in state.local_url_entries() {
+        if item.is_virtual {
+            virtual_count += 1;
+            continue;
+        }
+        let badge = if item.is_primary {
+            format!("{c_ok}[推荐]{c_reset}")
+        } else if item.is_loopback {
+            format!("{c_dim}[本机]{c_reset}")
+        } else {
+            String::new()
+        };
+        println!(
+            "    {c_cyan}➜{c_reset}  {c_bold}{}{c_reset}  {c_dim}({}){c_reset} {badge}",
+            item.url, item.name
+        );
+    }
+    if virtual_count > 0 {
+        println!("    {c_dim}   （另有 {virtual_count} 个虚拟/VPN 网卡地址已折叠，可在管理台查看）{c_reset}");
+    }
+
+    println!("{sep}");
+    let pwd_text = match printed_password {
+        Some(pw) => format!("{c_ok}{pw}{c_reset}"),
+        None if cfg.has_password() => format!("{c_ok}已启用{c_reset}"),
+        None => format!("{c_warn}未设置（局域网可匿名访问，建议在管理台设置）{c_reset}"),
+    };
+    let mode_text = if cfg.read_only {
+        format!("{c_warn}全局只读{c_reset}")
+    } else {
+        format!("{c_ok}正常读写{c_reset}")
+    };
+    let bind_text = if cfg.bind_lan {
+        format!("0.0.0.0:{port} (允许局域网)")
+    } else {
+        format!("127.0.0.1:{port} (仅本机)")
+    };
+    println!("  {c_dim}监听地址{c_reset}    {bind_text}");
+    println!("  {c_dim}访问密码{c_reset}    {pwd_text}    {c_dim}权限模式{c_reset}  {mode_text}");
+    println!("  {c_dim}共享目录{c_reset}    {}", cfg.root_dir);
+    println!("  {c_dim}数据目录{c_reset}    {}", data_dir.display());
+    println!("  {c_dim}日志文件{c_reset}    {}", state.log.file_path().display());
+    println!("{sep}");
+    println!("  {c_dim}按 Ctrl+C 优雅停止服务{c_reset}");
+    println!();
 }
 
 async fn shutdown_signal() {

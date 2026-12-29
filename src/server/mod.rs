@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
+pub mod admin;
 pub mod api_auth;
 pub mod api_download;
 pub mod api_files;

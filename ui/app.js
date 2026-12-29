@@ -3,9 +3,38 @@ import { createQrSvg } from "./qrcode.js";
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 const hasTauri = !!(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
-const invoke = (cmd, args = {}) => hasTauri
-  ? window.__TAURI__.core.invoke(cmd, args)
-  : demoInvoke(cmd, args);
+const adminToken = window.__NETFILE_ADMIN_TOKEN__ || "";
+const hasAdminHttp = !hasTauri && !!adminToken;
+
+async function adminHttpInvoke(cmd, args = {}) {
+  if (cmd === "open_url") {
+    if (args && args.url) window.open(args.url, "_blank", "noopener");
+    return null;
+  }
+  const resp = await fetch("/_admin/invoke", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Token": adminToken,
+    },
+    body: JSON.stringify({ cmd, args }),
+  });
+  let payload = {};
+  try { payload = await resp.json(); } catch (e) {}
+  if (!resp.ok || !payload.ok) {
+    throw new Error(payload.error || `管理请求失败（${resp.status}）`);
+  }
+  if (cmd === "open_web" && payload.data) {
+    window.open(payload.data, "_blank", "noopener");
+  }
+  return payload.data;
+}
+
+const invoke = (cmd, args = {}) => {
+  if (hasTauri) return window.__TAURI__.core.invoke(cmd, args);
+  if (hasAdminHttp) return adminHttpInvoke(cmd, args);
+  return demoInvoke(cmd, args);
+};
 
 const PAGE_TITLES = {
   overview: "概览",
@@ -1277,7 +1306,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.4.2",
+  version: "1.4.3",
   fileTypes: [
     { key: "image", label: "图片", exts: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"] },
     { key: "video", label: "视频", exts: ["mp4", "mkv", "avi", "mov", "webm"] },
@@ -1415,7 +1444,18 @@ function demoInvoke(cmd, args = {}) {
   return Promise.resolve(null);
 }
 
-if (!hasTauri) $("#demoBanner").classList.remove("hidden");
+if (!hasTauri && !hasAdminHttp) $("#demoBanner").classList.remove("hidden");
+if (hasAdminHttp) {
+  const sub = $(".brand-text span");
+  if (sub) sub.textContent = "本机管理台";
+  const footHint = $(".side-foot .muted");
+  if (footHint) footHint.textContent = "仅限本机 127.0.0.1 访问";
+  ["#btnPickRoot", "#btnOpenDir", "#btnOpenData", "#btnOpenLogs", "#btnAboutData", "#btnAboutLogs"].forEach((sel) => {
+    $(sel)?.classList.add("hidden");
+  });
+  const autoLaunchLabel = $("#setAutoLaunch")?.closest(".check-field");
+  if (autoLaunchLabel) autoLaunchLabel.classList.add("hidden");
+}
 
 initTheme();
 initChrome();
