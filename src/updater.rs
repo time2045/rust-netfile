@@ -605,7 +605,7 @@ pub fn run_update_job(
     updater.set_next_exe(Some(target_exe));
     updater.set(|p| {
         p.phase = "ready".into();
-        p.message = format!("已就绪（{tag}），点击「立即重启生效」即可完成升级");
+        p.message = format!("新版本（{tag}）已就绪，点击「立即重启生效」完成更新");
     });
 }
 

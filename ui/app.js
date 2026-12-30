@@ -250,15 +250,15 @@ function renderSnapshot() {
     setPath("#pathData", snap.data_dir);
     setPath("#pathLog", snap.log_path);
     $("#lastError").textContent = snap.last_server_error || "无";
-    $("#ovAdminPwd").textContent = snap.has_password ? "已设置" : "未设置（匿名可访问）";
+    $("#ovAdminPwd").textContent = snap.has_password ? "已设置" : "未启用（匿名访问）";
     $("#ovGuestPwd").textContent = snap.has_guest_password
       ? (snap.guest_subpath ? `已启用（/${snap.guest_subpath}）` : "已启用（全目录只读）")
       : "未启用";
-    $("#ovAccessMode").textContent = snap.read_only ? "全局只读" : "正常读写";
+    $("#ovAccessMode").textContent = snap.read_only ? "全局只读" : "读写";
     $("#errorCard").classList.toggle("has-error", !!snap.last_server_error);
     renderClients((snap.stats && snap.stats.clients) || []);
   }
-  $("#pwdState").textContent = snap.has_password ? "已设置" : "未设置（可匿名访问）";
+  $("#pwdState").textContent = snap.has_password ? "已设置" : "未启用（匿名访问）";
   $("#guestPwdState").textContent = snap.has_guest_password
     ? (snap.guest_subpath ? `已启用（限定目录：/${snap.guest_subpath}）` : "已启用（全目录只读）")
     : "未启用";
@@ -399,8 +399,8 @@ function renderUrls() {
     }
   }
   $("#urlHint").textContent = allItems.length
-    ? "优先使用标有「推荐」的地址给局域网设备访问；Web 页仅提供文件操作。"
-    : "启动服务后可在此复制访问地址。";
+    ? "优先使用标记「推荐」的物理网卡地址；点击地址可直接访问。"
+    : "服务启动后自动生成局域网访问端点。";
 }
 
 let currentQrUrl = "";
@@ -446,7 +446,7 @@ function fillSettings() {
   $("#setAutoStart").checked = !!snap.auto_start;
   $("#setReadOnly").checked = !!snap.read_only;
   syncCustomSelects();
-  $("#pwdState").textContent = snap.has_password ? "已设置" : "未设置（可匿名访问）";
+  $("#pwdState").textContent = snap.has_password ? "已设置" : "未启用（匿名访问）";
   $("#guestSubpath").value = snap.guest_subpath || "";
   $("#guestPwdState").textContent = snap.has_guest_password
     ? (snap.guest_subpath ? `已启用（限定目录：/${snap.guest_subpath}）` : "已启用（全目录只读）")
@@ -608,7 +608,7 @@ async function resetPassword() {
   const next = $("#newPwd").value;
   if (next !== $("#newPwd2").value) { toast("两次输入的新密码不一致", "warning"); return; }
   if (!next) {
-    const ok = await confirmDialog("留空将清除访问密码，局域网内任何人可匿名访问。确定继续吗？", {
+    const ok = await confirmDialog("清空密码将允许局域网匿名访问，确认继续？", {
       title: "清除访问密码", okText: "清除",
     });
     if (!ok) return;
@@ -630,7 +630,7 @@ async function resetGuestPassword() {
   if (next !== $("#guestPwd2").value) { toast("两次输入的访客密码不一致", "warning"); return; }
   const subpath = $("#guestSubpath").value.trim();
   if (!next && snapshot && snapshot.has_guest_password) {
-    const ok = await confirmDialog("访客密码留空将关闭只读访客账号。确定继续吗？", {
+    const ok = await confirmDialog("清空访客密码将禁用只读访客账号，确认继续？", {
       title: "关闭只读访客账号", okText: "确定关闭",
     });
     if (!ok) return;
@@ -1141,7 +1141,7 @@ function initChrome() {
     toast("已在浏览器打开：" + url, "success");
   }));
   $("#btnLock").addEventListener("click", async () => {
-    const ok = await confirmDialog("锁定后所有网页访问将被拒绝，需要在桌面管理端或托盘解锁。确定锁定吗？", {
+    const ok = await confirmDialog("锁定后将拒绝所有 Web 客户端请求，确认锁定服务？", {
       title: "锁定服务", okText: "锁定",
     });
     if (!ok) return;
@@ -1211,7 +1211,7 @@ function renderUpdateInfo(info) {
     title.textContent = `当前已是最新版本`;
     badge.className = "badge ok";
     badge.textContent = `v${info.current_version}`;
-    meta.textContent = `当前运行版本 v${info.current_version} 与线上最新版本 v${info.latest_version} 一致，无需更新。`;
+    meta.textContent = `当前版本 v${info.current_version} 已是最新发布版本。`;
     mirrorRow.classList.add("hidden");
     notes.classList.add("hidden");
     startBtn.classList.add("hidden");
@@ -1299,7 +1299,7 @@ function pollUpdateStatus() {
         text.textContent = st.message;
         startBtn.classList.add("hidden");
         restartBtn.classList.remove("hidden");
-        toast("新版本已下载并校验完成，点击「立即重启生效」即可升级", "success");
+        toast("新版本校验通过，点击「立即重启生效」完成更新", "success");
       } else if (st.phase === "error") {
         clearInterval(updatePollTimer);
         updatePollTimer = null;

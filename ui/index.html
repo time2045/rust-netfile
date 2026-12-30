@@ -60,7 +60,7 @@
     </nav>
     <div class="side-foot">
       <span id="sideVersion">NetFile</span>
-      <span class="muted">关闭窗口驻留系统托盘</span>
+      <span class="muted">后台托盘运行</span>
     </div>
   </aside>
 
@@ -190,11 +190,11 @@
             <label class="field"><span>回收站保留天数</span><input type="number" id="setRecycleDays" min="1" max="3650"></label>
             <div class="check-group wide">
               <label class="check-field"><input type="checkbox" id="setIncludeFolder"><span>打包下载时包含顶层文件夹</span></label>
-              <label class="check-field"><input type="checkbox" id="setAutoStart"><span>桌面程序启动时自动启动服务</span></label>
-              <label class="check-field"><input type="checkbox" id="setAutoLaunch"><span>开机自启并最小化到托盘</span><span class="inline-tag">立即生效</span></label>
+              <label class="check-field"><input type="checkbox" id="setAutoStart"><span>应用启动时自动开启文件服务</span></label>
+              <label class="check-field"><input type="checkbox" id="setAutoLaunch"><span>随系统启动并最小化至托盘</span><span class="inline-tag">立即生效</span></label>
             </div>
             <div class="form-actions wide">
-              <span class="hint" id="settingsHint">修改端口或监听范围后会自动重启服务。</span>
+              <span class="hint" id="settingsHint">变更监听端口或绑定范围将自动重启 HTTP 服务。</span>
               <button class="btn primary js-save-settings" type="submit" id="btnSaveSettings">保存设置</button>
             </div>
           </div>
@@ -207,10 +207,10 @@
             <label class="field"><span>登录失败上限（次）</span><input type="number" id="setMaxFailures" min="3" max="100"></label>
             <label class="field"><span>封禁时长（分钟）</span><input type="number" id="setBlockMinutes" min="1" max="1440"></label>
             <div class="check-group wide">
-              <label class="check-field"><input type="checkbox" id="setReadOnly"><span>全局只读模式（所有网页访问仅允许浏览与下载）</span></label>
+              <label class="check-field"><input type="checkbox" id="setReadOnly"><span>全局只读模式（禁止所有客户端写入、删除与分享操作）</span></label>
             </div>
             <div class="form-actions wide">
-              <span class="hint">修改后点击保存立即生效。</span>
+              <span class="hint">安全策略保存后即时生效。</span>
               <button class="btn primary js-save-settings" type="submit">保存设置</button>
             </div>
           </div>
@@ -219,7 +219,7 @@
 
       <div class="card settings-panel hidden" data-tab="types">
         <div class="card-title">Web 文件类型筛选配置</div>
-        <p class="hint">自定义 Web 端「全部类型」下拉框中显示的文件分类与后缀（支持逗号或空格分隔，无需输入点号）。保存后刷新网页即生效。</p>
+        <p class="hint">配置 Web 端类型筛选器的分类与扩展名（逗号或空格分隔，无需前导点号），保存后刷新生效。</p>
         <div class="ft-list" id="fileTypesList"></div>
         <div class="form-actions ft-actions">
           <div class="panel-actions">
@@ -232,9 +232,9 @@
 
       <div class="card settings-panel hidden" data-tab="security">
         <div class="card-title">管理员访问密码</div>
-        <p class="hint">重置后全部网页登录会话立即失效。桌面端可直接重置，无需旧密码；留空表示清除密码。</p>
+        <p class="hint">重置将立即吊销全部已签发会话；留空提交则禁用密码认证。</p>
         <div class="form-grid">
-          <label class="field"><span>管理员新密码</span><input type="password" id="newPwd" autocomplete="new-password" placeholder="留空则清除管理员密码"></label>
+          <label class="field"><span>管理员新密码</span><input type="password" id="newPwd" autocomplete="new-password" placeholder="留空则禁用密码认证"></label>
           <label class="field"><span>确认管理员新密码</span><input type="password" id="newPwd2" autocomplete="new-password"></label>
           <div class="form-actions wide">
             <span class="hint">管理员密码：<b id="pwdState">—</b></span>
@@ -245,11 +245,11 @@
 
       <div class="card settings-panel hidden" data-tab="guest">
         <div class="card-title">只读访客账号（可选）</div>
-        <p class="hint">使用访客密码登录后仅允许浏览、预览与下载，禁止上传、修改或分享；可限制访客只能访问指定子目录。</p>
+        <p class="hint">访客仅具备浏览、预览与下载权限；可选配置目录隔离以限定访问范围。</p>
         <div class="form-grid">
-          <label class="field"><span>访客新密码</span><input type="password" id="guestPwd" autocomplete="new-password" placeholder="留空则关闭访客账号"></label>
+          <label class="field"><span>访客新密码</span><input type="password" id="guestPwd" autocomplete="new-password" placeholder="留空则禁用访客账号"></label>
           <label class="field"><span>确认访客新密码</span><input type="password" id="guestPwd2" autocomplete="new-password"></label>
-          <label class="field wide"><span>访客限定子目录（相对共享目录路径，留空表示整个共享目录）</span><input type="text" id="guestSubpath" placeholder="例如：公开资料/展示区"></label>
+          <label class="field wide"><span>隔离目录（相对路径，留空不限制）</span><input type="text" id="guestSubpath" placeholder="例如：public/docs"></label>
           <div class="form-actions wide">
             <span class="hint">访客账号：<b id="guestPwdState">—</b></span>
             <button class="btn primary" type="button" id="btnResetGuestPwd">保存访客设置</button>
@@ -268,7 +268,7 @@
             <button class="btn" type="button" id="btnCopyNginx" disabled><svg class="icon"><use href="#i-copy"/></svg>复制配置</button>
           </div>
         </div>
-        <pre class="code-block" id="nginxOutput">生成后在此显示 Nginx 配置</pre>
+        <pre class="code-block" id="nginxOutput">点击「生成配置」输出 Nginx 反向代理片段</pre>
       </div>
     </section>
 
@@ -297,7 +297,7 @@
     <section class="page hidden" id="pageShares">
       <div class="card">
         <div class="panel-head">
-          <div class="muted" id="sharesSummary">网页端创建的临时分享链接可在此查看或撤销</div>
+          <div class="muted" id="sharesSummary">集中管理所有 Web 端签发的临时外链</div>
           <div class="panel-actions">
             <button class="btn btn-sm" id="btnRefreshShares"><svg class="icon"><use href="#i-refresh"/></svg><span>刷新</span></button>
           </div>
@@ -312,7 +312,7 @@
           <div class="empty hidden" id="sharesEmpty">
             <svg class="icon empty-icon"><use href="#i-share"/></svg>
             <b>暂无临时分享链接</b>
-            <span>在 Web 文件页右键或点击“更多”即可为文件创建临时分享链接</span>
+            <span>可在 Web 端对任意文件或目录发起临时分享</span>
           </div>
         </div>
       </div>
@@ -334,7 +334,7 @@
           <div class="empty hidden" id="recycleEmpty">
             <svg class="icon empty-icon"><use href="#i-trash"/></svg>
             <b>回收站为空</b>
-            <span>网页删除的文件会保留在这里</span>
+            <span>Web 端删除的项目按保留周期暂存于此</span>
           </div>
         </div>
       </div>
@@ -346,10 +346,10 @@
           <div class="logo large" aria-hidden="true"><svg class="brand-svg" viewBox="0 0 64 64"><rect x="3" y="3" width="58" height="58" rx="14" fill="url(#nbBg)"/><rect x="3" y="3" width="58" height="58" rx="14" fill="url(#nbShine)"/><path d="M14 21.5A4.5 4.5 0 0 1 18.5 17h8.2c1.2 0 2.3.5 3.1 1.4l1.8 2H45.5A4.5 4.5 0 0 1 50 24.9V43a4.5 4.5 0 0 1-4.5 4.5h-27A4.5 4.5 0 0 1 14 43V21.5Z" fill="#bae6fd"/><rect x="14" y="23" width="36" height="24.5" rx="4.5" fill="#ffffff"/><path d="M26.5 41.5V29.5m0 0-4.2 4.2m4.2-4.2 4.2 4.2" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M37.5 29v12m0 0-4.2-4.2m4.2 4.2 4.2-4.2" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
           <div>
             <h2>NetFile</h2>
-            <p class="muted">局域网文件共享 · 桌面管理端</p>
+            <p class="muted">局域网文件服务 · 管理控制台</p>
           </div>
         </div>
-        <p class="about-desc">桌面端负责服务器配置、日志、回收站与安全策略；Web 文件页专注于局域网内的文件浏览与高速传输。</p>
+        <p class="about-desc">基于 Rust 构建的轻量级局域网文件共享与管理服务，支持单文件部署、权限隔离与高速分片传输。</p>
         <dl class="paths">
           <dt>版本</dt><dd id="aboutVersion">—</dd>
           <dt>数据目录</dt><dd id="aboutData">—</dd>
@@ -363,7 +363,7 @@
           <button class="btn" id="btnAboutData"><span>打开数据目录</span></button>
           <button class="btn" id="btnAboutLogs"><span>打开日志目录</span></button>
         </div>
-        <p class="hint">关闭窗口后驻留系统托盘；退出请使用托盘菜单中的“退出”。</p>
+        <p class="hint">关闭主窗口将最小化至系统托盘持续提供服务，完全退出请通过托盘菜单操作。</p>
       </div>
     </section>
   </main>
@@ -403,7 +403,7 @@
     <p class="hint update-meta" id="updateMeta"></p>
     <pre class="update-notes hidden" id="updateNotes"></pre>
     <div class="update-mirror-row hidden" id="updateMirrorRow">
-      <input type="text" id="updateMirror" placeholder="自定义加速镜像前缀（留空自动轮询内置多镜像加速）">
+      <input type="text" id="updateMirror" placeholder="自定义下载镜像前缀（留空自动调度内置镜像）">
     </div>
     <div class="update-progress hidden" id="updateProgressWrap">
       <div class="meter"><span id="updateBar"></span></div>

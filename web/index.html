@@ -184,7 +184,7 @@
         <div class="empty hidden" id="emptyState">
           <svg class="icon empty-icon"><use href="#i-folder"/></svg>
           <b id="emptyTitle">当前目录为空</b>
-          <span id="emptyHint">拖拽文件到此处、粘贴截图，或点击“上传”添加文件</span>
+          <span id="emptyHint">支持拖拽文件或目录上传、剪贴板粘贴，或点击「上传」</span>
         </div>
         <div class="grid-view hidden" id="gridView"></div>
       </div>
@@ -199,7 +199,7 @@
   <div class="lock-card">
     <svg class="icon"><use href="#i-lock"/></svg>
     <h2>服务已锁定</h2>
-    <p>所有网页访问均已拒绝。<br>请在桌面管理端或系统托盘解锁；无桌面环境时重启服务即可恢复。</p>
+    <p>服务处于锁定状态，已拒绝所有 Web 访问。<br>请通过管理控制台解除锁定。</p>
     <button class="btn" id="btnLockRefresh">刷新页面</button>
   </div>
 </div>
@@ -350,11 +350,11 @@
       <label class="field"><span>分享备注（可选）</span><input type="text" id="shareNoteInput" maxlength="120" autocomplete="off" placeholder="给接收人的说明"></label>
     </div>
     <div class="share-result hidden" id="shareCreatedBox">
-      <span class="muted">分享链接已生成，局域网设备可直接打开或扫码下载：</span>
+      <span class="muted">链接已生成，可直接复制或扫码访问：</span>
       <input type="text" id="shareResultUrl" readonly>
       <div class="share-qr-wrap">
         <div class="share-qr" id="shareQrBox"></div>
-        <span class="muted">手机扫描二维码直达下载页</span>
+        <span class="muted">扫码打开下载页</span>
       </div>
     </div>
     <div class="modal-actions">
@@ -390,7 +390,7 @@
     <div class="notes-form" id="notesForm">
       <textarea id="noteInput" rows="3" placeholder="输入或粘贴文字、网址，按 Ctrl+Enter 快速发送…"></textarea>
       <div class="notes-form-foot">
-        <span class="muted">最多保留最近 30 条，局域网设备随时复制</span>
+        <span class="muted">保留最近 30 条记录，局域网内实时同步</span>
         <button class="btn btn-sm" type="button" id="btnSendNote">发送</button>
       </div>
     </div>

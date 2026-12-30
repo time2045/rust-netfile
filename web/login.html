@@ -17,11 +17,11 @@
     <div class="brand-text"><strong>NetFile</strong><span>局域网文件共享</span></div>
   </div>
   <h1 id="loginHeading">访问受限</h1>
-  <p class="sub" id="loginSub">请输入访问密码以进入文件管理器</p>
+  <p class="sub" id="loginSub">请输入访问凭据以继续</p>
 
   <div class="notice hidden" id="lockNotice">
     <strong>服务已锁定</strong>
-    <span>所有网页访问已被拒绝。请在桌面管理端或系统托盘解锁；无桌面环境时重启服务即可恢复。</span>
+    <span>服务处于锁定状态，已拒绝所有 Web 访问。请通过管理控制台解除锁定。</span>
   </div>
   <button type="button" class="btn hidden" id="lockRefreshBtn">刷新状态</button>
 
@@ -29,11 +29,11 @@
     <label class="field">
       <span>访问密码</span>
       <div class="pwd-wrap">
-        <input type="password" id="password" name="password" autocomplete="current-password" placeholder="请输入管理员或只读访客密码" required autofocus>
+        <input type="password" id="password" name="password" autocomplete="current-password" placeholder="管理员密码或访客密码" required autofocus>
         <button type="button" class="pwd-toggle" id="togglePwd" title="显示/隐藏密码" aria-label="显示或隐藏密码">显示</button>
       </div>
     </label>
-    <button type="submit" class="btn" id="submitBtn">进入系统</button>
+    <button type="submit" class="btn" id="submitBtn">登录</button>
   </form>
 
   <p class="error hidden" id="errorBox"></p>
