@@ -567,8 +567,13 @@ pub async fn clear_recycle(state: State<'_, SharedState>) -> Result<serde_json::
 }
 
 #[tauri::command]
-pub fn generate_nginx(backend: String, prefix: String, listen: String) -> String {
-    crate::nginx::build_nginx_config(&backend, &prefix, &listen)
+pub fn generate_nginx(
+    backend: String,
+    prefix: String,
+    listen: String,
+    kind: Option<String>,
+) -> String {
+    crate::nginx::build_proxy_config(kind.as_deref().unwrap_or("nginx"), &backend, &prefix, &listen)
 }
 
 #[tauri::command]

@@ -37,12 +37,12 @@ const invoke = (cmd, args = {}) => {
 };
 
 const PAGE_TITLES = {
-  overview: "概览",
-  settings: "服务器设置",
-  logs: "日志",
+  overview: "运行概览",
   shares: "临时分享",
-  recycle: "回收站",
-  about: "关于",
+  recycle: "文件回收",
+  logs: "运行日志",
+  settings: "服务配置",
+  about: "关于系统",
 };
 
 let snapshot = null;
@@ -738,12 +738,26 @@ async function pickRoot() {
   }
 }
 
+let proxyKind = "nginx";
+
+function selectProxyKind(kind) {
+  proxyKind = kind || "nginx";
+  $$("#proxyKindTabs button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.proxy === proxyKind);
+  });
+  const listenInput = $("#ngListen");
+  const listenField = $("#ngListenField");
+  if (listenInput) listenInput.disabled = proxyKind === "iis";
+  if (listenField) listenField.classList.toggle("muted", proxyKind === "iis");
+  if (nginxText) generateNginx();
+}
+
 async function generateNginx() {
   const backend = $("#ngBackend").value.trim() || `127.0.0.1:${snapshot ? snapshot.port : 8888}`;
   const prefix = $("#ngPrefix").value.trim();
   const listen = $("#ngListen").value.trim();
   try {
-    const text = await invoke("generate_nginx", { backend, prefix, listen });
+    const text = await invoke("generate_nginx", { backend, prefix, listen, kind: proxyKind });
     nginxText = text;
     $("#nginxOutput").textContent = text;
     $("#btnCopyNginx").disabled = false;
@@ -1378,6 +1392,9 @@ async function restartAfterUpdate() {
   $("#btnResetFileTypes")?.addEventListener("click", resetFileTypes);
   $("#btnRefreshShares")?.addEventListener("click", loadShares);
   $("#btnGenNginx").addEventListener("click", generateNginx);
+  $$("#proxyKindTabs button").forEach((btn) => {
+    btn.addEventListener("click", () => selectProxyKind(btn.dataset.proxy));
+  });
   $("#btnCopyNginx").addEventListener("click", async () => {
     if (!nginxText) return;
     if (await copyText(nginxText)) toast("配置已复制", "success");
@@ -1498,7 +1515,7 @@ const demo = {
   autoStart: true,
   readOnly: false,
   autoLaunch: false,
-  version: "1.5.5",
+  version: "1.5.6",
   fileTypes: [
     { key: "image", label: "图片", exts: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"] },
     { key: "video", label: "视频", exts: ["mp4", "mkv", "avi", "mov", "webm"] },

@@ -455,8 +455,9 @@ async fn dispatch_cmd(state: SharedState, cmd: &str, args: Value) -> Result<Valu
             let backend = args.get("backend").and_then(|v| v.as_str()).unwrap_or("");
             let prefix = args.get("prefix").and_then(|v| v.as_str()).unwrap_or("");
             let listen = args.get("listen").and_then(|v| v.as_str()).unwrap_or("9000");
-            Ok(json!(crate::nginx::build_nginx_config(
-                backend, prefix, listen
+            let kind = args.get("kind").and_then(|v| v.as_str()).unwrap_or("nginx");
+            Ok(json!(crate::nginx::build_proxy_config(
+                kind, backend, prefix, listen
             )))
         }
         "open_web" => {

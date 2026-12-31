@@ -51,12 +51,12 @@
       </div>
     </div>
     <nav class="nav" id="sideNav">
-      <button class="nav-item active" data-page="overview"><svg class="icon"><use href="#i-home"/></svg><span>概览</span></button>
-      <button class="nav-item" data-page="settings"><svg class="icon"><use href="#i-settings"/></svg><span>服务器设置</span></button>
-      <button class="nav-item" data-page="logs"><svg class="icon"><use href="#i-logs"/></svg><span>日志</span></button>
+      <button class="nav-item active" data-page="overview"><svg class="icon"><use href="#i-home"/></svg><span>运行概览</span></button>
       <button class="nav-item" data-page="shares"><svg class="icon"><use href="#i-share"/></svg><span>临时分享</span></button>
-      <button class="nav-item" data-page="recycle"><svg class="icon"><use href="#i-trash"/></svg><span>回收站</span></button>
-      <button class="nav-item" data-page="about"><svg class="icon"><use href="#i-info"/></svg><span>关于</span></button>
+      <button class="nav-item" data-page="recycle"><svg class="icon"><use href="#i-trash"/></svg><span>文件回收</span></button>
+      <button class="nav-item" data-page="logs"><svg class="icon"><use href="#i-logs"/></svg><span>运行日志</span></button>
+      <button class="nav-item" data-page="settings"><svg class="icon"><use href="#i-settings"/></svg><span>服务配置</span></button>
+      <button class="nav-item" data-page="about"><svg class="icon"><use href="#i-info"/></svg><span>关于系统</span></button>
     </nav>
     <div class="side-foot">
       <span id="sideVersion">NetFile</span>
@@ -66,7 +66,7 @@
 
   <main class="main">
     <header class="topbar">
-      <h1 id="pageTitle">概览</h1>
+      <h1 id="pageTitle">运行概览</h1>
       <div class="topbar-actions">
         <span class="badge" id="statusBadge">检测中</span>
         <button class="icon-btn" id="themeToggle" title="切换亮/暗主题"><svg class="icon"><use id="themeIcon" href="#i-moon"/></svg></button>
@@ -258,17 +258,25 @@
       </div>
 
       <div class="card settings-panel hidden" data-tab="nginx">
-        <div class="card-title">Nginx 反向代理配置</div>
+        <div class="card-title">反向代理配置</div>
+        <div class="proxy-tabs">
+          <div class="segmented" id="proxyKindTabs" role="tablist">
+            <button type="button" data-proxy="nginx" class="active">Nginx</button>
+            <button type="button" data-proxy="iis">IIS (web.config)</button>
+            <button type="button" data-proxy="caddy">Caddy</button>
+            <button type="button" data-proxy="apache">Apache</button>
+          </div>
+        </div>
         <div class="form-grid">
           <label class="field"><span>后端地址</span><input type="text" id="ngBackend" placeholder="127.0.0.1:8888"></label>
-          <label class="field"><span>路径前缀</span><input type="text" id="ngPrefix" value="file"></label>
-          <label class="field"><span>对外监听端口</span><input type="text" id="ngListen" value="9000"></label>
+          <label class="field"><span>路径前缀（留空为根路径）</span><input type="text" id="ngPrefix" value="file"></label>
+          <label class="field" id="ngListenField"><span>对外监听端口</span><input type="text" id="ngListen" value="9000"></label>
           <div class="form-actions wide">
             <button class="btn" type="button" id="btnGenNginx">生成配置</button>
             <button class="btn" type="button" id="btnCopyNginx" disabled><svg class="icon"><use href="#i-copy"/></svg>复制配置</button>
           </div>
         </div>
-        <pre class="code-block" id="nginxOutput">点击「生成配置」输出 Nginx 反向代理片段</pre>
+        <pre class="code-block" id="nginxOutput">点击「生成配置」输出反向代理配置片段</pre>
       </div>
     </section>
 
